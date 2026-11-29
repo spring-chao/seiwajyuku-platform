@@ -455,7 +455,7 @@ function harness(api = async () => ({ ok: true }), xlsx = XLSXModule, dialogs = 
   });
   vm.runInContext(
     output +
-      "\nglobalThis.state = { konpaSummary, konpaIntentCounts, konpaLoadError, selected, workspaceVisible, activeEventId, stats, people, personFilter, personKeyword, selectedCheckins, detailLoading, importTarget, importAttendees, importGroupField, preview, previewFingerprint, error, editor, regionId, editingId, classOptions, groupOptions, orgOptions, organizations, rosterOptions, rosterMembers, rosterSource, rosterVersion, rosterOptionId, code, codeEvent, codeVersion, codeKind, editorActivityTypes, creationAttendees, creationPreview, creationPreviewFingerprint }; globalThis.actions = { eventName, sessionName, selectEvent, confirmEvent, previewImport, applyImport, saveEditor, createCode, openCommonCode, previewCreation, openEditor, confirmPerson, confirmSelectedCheckins, selectAllCheckins, exportExcel };",
+      "\nglobalThis.state = { konpaSummary, konpaIntentCounts, konpaLoadError, selected, workspaceVisible, activeEventId, stats, people, visiblePeople, personFilter, personKeyword, selectedCheckins, detailLoading, importTarget, importAttendees, importGroupField, preview, previewFingerprint, error, editor, regionId, editingId, classOptions, groupOptions, orgOptions, organizations, rosterOptions, rosterMembers, rosterSource, rosterVersion, rosterOptionId, code, codeEvent, codeVersion, codeKind, editorActivityTypes, creationAttendees, creationPreview, creationPreviewFingerprint }; globalThis.actions = { eventName, sessionName, selectEvent, confirmEvent, previewImport, applyImport, saveEditor, createCode, openCommonCode, previewCreation, openEditor, confirmPerson, confirmSelectedCheckins, selectAllCheckins, exportExcel };",
     context
   );
   return { state: context.state, actions: context.actions, calls, downloaded };
@@ -499,6 +499,40 @@ test("onsite bulk signup uses only eligible visible registrations and reports pa
   assert(writes.every(call => call.payload.event_id === "morning"));
   assert.match(summary, /成功 1 人.*待核对 1 人.*合成乙/);
   assert.equal(h.state.selectedCheckins.value.size, 0);
+});
+
+test("Konpa prioritizes pending attendees and bulk confirms only eligible visible rows", async () => {
+  const event = { event_id: "evening", activity_type: "class_meeting", session_code: "KONPA", lifecycle_status: "CONFIRMED" };
+  const rows = [
+    { registration_id: "unselected", name: "合成未选", group_name: "一组" },
+    { registration_id: "pending-b", name: "合成乙", group_name: "二组" },
+    { registration_id: "confirmed", name: "合成已确认", group_name: "一组", checked: true },
+    { registration_id: "pending-a", name: "合成甲", group_name: "一组" },
+    { registration_id: "hidden", name: "其他人员", group_name: "三组" }
+  ];
+  const reviews = [
+    { registration_id: "unselected", status: "UNCONFIRMED", choice: null, revision: "initial" },
+    { registration_id: "confirmed", status: "CONFIRMED", choice: true, revision: "saved" },
+    { registration_id: "pending-a", status: "PENDING", choice: true, revision: "initial" },
+    { registration_id: "pending-b", status: "REVIEWED", choice: true, revision: "rev-b" },
+    { registration_id: "hidden", status: "PENDING", choice: true, revision: "initial" }
+  ];
+  const h = harness(async operation => {
+    if (operation === "event_detail") return { event, rows };
+    if (operation === "konpa_list") return { rows: reviews };
+    return { ok: true };
+  });
+  await h.actions.selectEvent(event);
+  h.state.personKeyword.value = "合成";
+  assert.deepEqual(Array.from(h.state.visiblePeople.value, row => row.registration_id),
+    ["pending-a", "pending-b", "unselected", "confirmed"]);
+  h.actions.selectAllCheckins(true);
+  assert.deepEqual([...h.state.selectedCheckins.value], ["pending-a", "pending-b"]);
+  await h.actions.confirmSelectedCheckins();
+  const writes = h.calls.filter(call => call.operation === "konpa_attendance");
+  assert.deepEqual(writes.map(({payload}) => [payload.event_id, payload.registration_id, payload.expected_revision, payload.choice]),
+    [["evening", "pending-a", "initial", true], ["evening", "pending-b", "rev-b", true]]);
+  assert.equal(h.calls.some(call => call.operation === "manual_checkin"), false);
 });
 
 test("changing the active session invalidates a pending bulk sign-in confirmation", async () => {

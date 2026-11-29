@@ -101,19 +101,30 @@ const konpaSession = computed(() => sessions.value.find(
 const eventEnded = computed(() => attendanceEventEnded(sessions.value, refreshClock.value));
 const isKonpa = computed(() => currentEvent.value?.session_code === "KONPA");
 watch(eventEnded, ended => { if (ended) autoRefresh.value = false; });
+function konpaPendingAttendance(registrationId: string) {
+  const review = konpaReviews.value[registrationId];
+  return review?.choice === true && (review.status === "PENDING" || review.status === "REVIEWED");
+}
+
 const visiblePeople = computed(() =>
   filterAttendanceRows(people.value, personFilter.value, personKeyword.value)
-    .sort((left, right) => compareAttendanceGroups(
+    .sort((left, right) => (
+      isKonpa.value
+        ? Number(konpaPendingAttendance(right.registration_id)) - Number(konpaPendingAttendance(left.registration_id))
+        : 0
+    ) || compareAttendanceGroups(
       attendanceGroupLabel(left, currentEvent.value?.activity_type),
       attendanceGroupLabel(right, currentEvent.value?.activity_type)
     ))
 );
 const showBatchCheckin = computed(
-  () => personFilter.value === "pending" && permission("manage") && !isKonpa.value
+  () => permission("manage") && (isKonpa.value || personFilter.value === "pending")
 );
 const batchEligible = computed(() => new Set<string>(
   showBatchCheckin.value ? visiblePeople.value
-    .filter(row => row.registration_id && !manualCheckinReason(currentEvent.value, row, false, refreshClock.value))
+    .filter(row => row.registration_id && (isKonpa.value
+      ? konpaPendingAttendance(row.registration_id) && !!konpaReviews.value[row.registration_id]?.revision
+      : !manualCheckinReason(currentEvent.value, row, false, refreshClock.value)))
     .map(row => String(row.registration_id)) : []
 ));
 const selectedCheckins = ref(new Set<string>());
@@ -420,17 +431,21 @@ async function switchSession(eventId: string) {
   await refreshDetail();
 }
 
+function saveKonpaAttendance(eventId: string, registrationId: string, revision: string, choice: boolean) {
+  return manageAttendance("konpa_attendance", {
+    event_id: eventId,
+    registration_id: registrationId,
+    expected_revision: revision,
+    choice
+  });
+}
+
 async function recordKonpaAttendance(row: any, choice: boolean) {
   const review = konpaReviews.value[row.registration_id];
   if (busy.value || !isKonpa.value || !review) return;
   busy.value = true;
   try {
-    await manageAttendance("konpa_attendance", {
-      event_id: activeEventId.value,
-      registration_id: row.registration_id,
-      expected_revision: review.revision,
-      choice
-    });
+    await saveKonpaAttendance(activeEventId.value, row.registration_id, review.revision, choice);
     ElMessage.success(choice ? "已确认参加" : "已确认未参加");
   } catch (e) {
     ElMessage.error(messageOf(e));
@@ -1002,12 +1017,14 @@ async function confirmSelectedCheckins() {
   const sameView = () => context === selectionContext && workspaceVisible.value && activeEventId.value === eventId;
   const rows = visiblePeople.value.filter(row => selectedCheckins.value.has(String(row.registration_id)));
   if (!rows.length) return;
+  const konpa = isKonpa.value;
+  const revisions = Object.fromEntries(rows.map(row => [row.registration_id, konpaReviews.value[row.registration_id]?.revision]));
   batchConfirming.value = true;
   try {
     await ElMessageBox.confirm(
       `确认「${eventName(selected.value)} · ${sessionName(event)}」所选 ${rows.length} 人均已现场到场？`,
-      "批量人工签到",
-      { type: "warning", confirmButtonText: "确认签到" }
+      konpa ? "批量确认参加空巴" : "批量人工签到",
+      { type: "warning", confirmButtonText: konpa ? "确认参加" : "确认签到" }
     );
   } catch {
     return;
@@ -1016,7 +1033,8 @@ async function confirmSelectedCheckins() {
   }
   if (!sameView() || busy.value || detailLoading.value) return;
   refreshClock.value = Date.now();
-  if (rows.some(row => !batchEligible.value.has(String(row.registration_id)))) {
+  if (rows.some(row => !batchEligible.value.has(String(row.registration_id)) ||
+    (konpa && revisions[row.registration_id] !== konpaReviews.value[row.registration_id]?.revision))) {
     ElMessage.warning("名单已变化，请核对后重新确认");
     return;
   }
@@ -1028,10 +1046,12 @@ async function confirmSelectedCheckins() {
       for (let index = 0; index < rows.length && sameView(); index += 3) {
         await Promise.all(rows.slice(index, index + 3).map(async row => {
           try {
-            const result = await manageAttendance("manual_checkin", {
-              event_id: eventId,
-              registration_id: row.registration_id
-            });
+            const result = konpa
+              ? await saveKonpaAttendance(eventId, row.registration_id, revisions[row.registration_id], true)
+              : await manageAttendance("manual_checkin", {
+                  event_id: eventId,
+                  registration_id: row.registration_id
+                });
             if (result.already) already++;
             else saved++;
           } catch {
@@ -1043,10 +1063,12 @@ async function confirmSelectedCheckins() {
       }
       if (sameView()) {
         selectedCheckins.value = new Set();
-        await reloadAfterMutation();
+        if (konpa) await refreshDetail();
+        else await reloadAfterMutation();
       }
       const remaining = rows.length - completed;
-      const summary = `人工签到成功 ${saved} 人，提交前已签到 ${already} 人，结果待核对 ${failed.length} 人${remaining ? `，未提交 ${remaining} 人` : ""}。`;
+      const outcome = konpa ? `确认参加空巴成功 ${saved} 人` : `人工签到成功 ${saved} 人，提交前已签到 ${already} 人`;
+      const summary = `${outcome}，结果待核对 ${failed.length} 人${remaining ? `，未提交 ${remaining} 人` : ""}。`;
       if (failed.length || remaining) {
         const preview = failed.slice(0, 8).join("、");
         await ElMessageBox.alert(
@@ -1599,8 +1621,8 @@ onUnmounted(() => {
               :loading="!!batchProgress"
               :disabled="batchDisabled || !selectedCheckins.size"
               @click="confirmSelectedCheckins"
-            >{{ batchProgress ? `已处理 ${batchProgress.completed}/${batchProgress.total}` : `批量人工签到（${selectedCheckins.size}）` }}</el-button>
-            <span class="muted">全选仅包含当前筛选下可人工签到的人员</span>
+            >{{ batchProgress ? `已处理 ${batchProgress.completed}/${batchProgress.total}` : `${isKonpa ? "批量确认参加" : "批量人工签到"}（${selectedCheckins.size}）` }}</el-button>
+            <span class="muted">{{ isKonpa ? "全选当前筛选下参加待确认的人员" : "全选仅包含当前筛选下可人工签到的人员" }}</span>
           </div>
           <el-table
             :data="visiblePeople"
@@ -1688,7 +1710,7 @@ onUnmounted(() => {
             <el-table-column v-if="showBatchCheckin" width="52" align="center">
               <template #header>
                 <el-checkbox
-                  aria-label="全选当前筛选下可人工签到人员"
+                  :aria-label="isKonpa ? '全选当前筛选下参加待确认的人员' : '全选当前筛选下可人工签到人员'"
                   :model-value="batchEligible.size > 0 && selectedCheckins.size === batchEligible.size"
                   :indeterminate="selectedCheckins.size > 0 && selectedCheckins.size < batchEligible.size"
                   :disabled="batchDisabled || !batchEligible.size"
