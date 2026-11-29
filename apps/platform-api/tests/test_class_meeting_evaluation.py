@@ -38,7 +38,15 @@ def test_evaluation_posts_no_credit_and_uses_monthly_group_denominator(reading_f
     assert "SUMPRODUCT(D3:D5,$C$3:$C$5)" in ws["D6"].value
     assert "MATCH(1,$D$7:$D$7,0)" in ws["F3"].value
     detail = book["班级学分表"]
-    assert sum(detail.cell(row, 5).value for row in range(2,4)) == 1
+    assert sum(detail.cell(row, 5).value for row in range(6,8)) == 1
+    assert detail["E4"].fill.fgColor.rgb == "FFFFBA84"
+    assert detail["H4"].fill.fgColor.rgb == "FF00A3F5"
+    assert detail["K5"].fill.fgColor.rgb == "FFF2C7FF"
+    assert detail["N5"].fill.fgColor.rgb == "FF00B050"
+    assert detail["Q5"].fill.fgColor.rgb == "FFFF0000"
+    assert detail["E6"].border.left.style == "double"
+    assert detail["F6"].border.left.style == "thin"
+    assert "E3:S3" in detail.merged_cells
     assert fetch_one("SELECT COUNT(*) AS n FROM learning_credit_entries")["n"] == before
     assert fetch_one("SELECT 1 AS ok FROM audit_logs WHERE action='learning.credit.class_evaluation_export' AND org_unit_id=?",
                      (f["class_id"],))["ok"] == 1
@@ -53,6 +61,14 @@ def test_evaluation_summary_has_three_slots_and_protects_literal_group_text():
     ws = book.active
     assert ws["G2"].data_type == "s"
     assert ws["H2"].value == "排名" and ws["I2"].value == "组名"
+    assert ws["A1"].fill.fgColor.rgb == "FF548235"
+    assert ws["B2"].fill.fgColor.rgb == "FF72EBEC"
+    assert ws["D2"].fill.fgColor.rgb == "FFB4C6E7"
+    assert ws["D4"].fill.fgColor.rgb == "FFDEEBF7"
+    assert ws["I2"].fill.fgColor.rgb == "FFFFFF00"
+    assert ws["H3"].fill.fgColor.rgb == "FFFF0000"
+    assert ws["I3"].border.right.style == "thin"
+    assert ws["D6"].fill.fgColor.rgb == "FF016A7D"
     for rank in range(1, 4):
         row = rank + 2
         assert f"第{rank}名" in ws[f"H{row}"].value
@@ -75,7 +91,7 @@ def test_evaluation_api_requires_scope_and_blank_for_no_credit(reading_fixture):
         assert response.headers["Cache-Control"] == "no-store"
         book = load_workbook(BytesIO(response.content))
         assert book.active["D3"].value is None
-        assert book["班级学分表"]["E2"].value is None
+        assert book["班级学分表"]["E6"].value is None
         with patch.object(sources, "effective_scope", return_value=set()):
             assert client.get(path, params=params).status_code == 403
         assert client.get(path, params={**params, "month": "2026-13"}).status_code == 400
