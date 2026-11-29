@@ -52,17 +52,17 @@ def period(start, end):
     return first, last
 
 
-def _context(c, actor, class_id):
+def _context(c, actor, class_id, *, report='读书统计'):
     user = credits.user_context(actor) or {}
     if not set(PERMISSIONS) <= set(user.get('permissions', [])):
-        raise PermissionError('当前账号没有读书统计导出权限')
+        raise PermissionError(f'当前账号没有{report}导出权限')
     if not class_id or not sources._has_scope(actor, class_id, PERMISSIONS):
         raise PermissionError('请选择授权范围内的班级')
     catalog = class_catalog(c, sources.effective_scope(actor, PERMISSIONS))
     ids = selected_class_ids(catalog, class_id)
     selected = next((r for r in catalog if class_id in r['related_class_ids']), None)
     if not selected or not ids:
-        raise PermissionError('班级不在读书统计导出范围')
+        raise PermissionError(f'班级不在{report}导出范围')
     return selected, ids
 
 

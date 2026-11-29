@@ -102,6 +102,11 @@ export const readingWeeklyRoster = (class_id: string, occurred_from: string, occ
 export const readingWeeklyExport = (data: { class_id: string; occurred_from: string; occurred_to: string; pauses: ReadingWeeklyPause[] }) =>
   http.request<Blob>("post", base + "/reading-weekly-export", { data, responseType: "blob", timeout: 60000 });
 
+export const classMeetingEvaluationExport = (class_id: string, month: string) =>
+  http.request<Blob>("get", base + "/class-meeting-evaluation", {
+    params: { class_id, month }, responseType: "blob", timeout: 30000
+  });
+
 export const monthlyCoreOptions = () =>
   http.request<Result<{ centers: { id: string; name: string }[] }>>("get", base + "/monthly-core-options");
 export type MonthlyCoreStatus = { status: "MISSING" | "PENDING" | "RUNNING" | "READY" | "FAILED" | "EXPIRED"; cutoff: string; generated_at?: string };
