@@ -30,6 +30,17 @@ test("volunteer capability enables the entry and manual-review ambiguity keeps i
   assert.equal(resolveVolunteerServices({ roles }).canViewClassAttendance, true);
   assert.equal(resolveVolunteerServices({ roles, needs_manual_review: true }).canViewClassAttendance, false);
 });
+test("deputy class teacher can open arrival confirmation with an active class scope", () => {
+  const role = { position_key: "volunteer_deputy_class_teacher", scope_org_unit_id: "class-one",
+    capabilities: ["CLASS_ATTENDANCE_VIEW"] };
+  const canConfirm = (role, extra = {}) =>
+    resolveVolunteerServices({ roles: [role], ...extra }).canConfirmClassArrival;
+  assert.equal(canConfirm(role), true);
+  assert.equal(canConfirm({ ...role, scope_org_unit_id: null }), false);
+  assert.equal(canConfirm({ ...role, capabilities: [] }), false);
+  assert.equal(canConfirm(role, { needs_manual_review: true }), false);
+  assert.equal(canConfirm({ ...role, position_key: "volunteer_group_counselor" }), false);
+});
 test("volunteer defaults to today, reads monthly meetings and switches four independent rates", async () => {
   const calls = [];
   const { page } = harness(async url => {

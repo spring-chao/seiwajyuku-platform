@@ -23,10 +23,10 @@ def appointment(f, position="volunteer_class_counselor"):
 
 @pytest.mark.parametrize("position,allowed", [
     ("volunteer_class_counselor", True), ("volunteer_class_monitor", True),
-    ("volunteer_deputy_class_teacher", False), ("volunteer_group_counselor", False),
+    ("volunteer_deputy_class_teacher", True), ("volunteer_group_counselor", False),
     ("volunteer_group_leader", False),
 ])
-def test_class_arrival_requires_current_teacher_or_monitor(position, allowed):
+def test_class_arrival_requires_current_teacher_deputy_or_monitor(position, allowed):
     from app.services import class_arrival
 
     f = _fixture()
@@ -41,6 +41,10 @@ def test_class_arrival_requires_current_teacher_or_monitor(position, allowed):
             return
         class_arrival.request(actor, "events")
         assert upstream.call_args.args[1]["class_ids"] == [f["class_id"]]
+        target = extra_member(f, group=f["group_id"])
+        for member_id in (f["member_id"], target):
+            class_arrival.request(actor, "confirm", class_id=f["class_id"], event_id="test", target_id=member_id)
+            assert upstream.call_args.args[1]["target_id"] == str(member_id)
         upstream.reset_mock()
         with pytest.raises(PermissionError):
             class_arrival.request(actor, "roster", class_id=f["other_class_id"], event_id="test")
