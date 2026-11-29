@@ -1,11 +1,11 @@
-"""Class teachers and monitors can confirm a scoped class meeting roster."""
+"""Class teachers, deputies and monitors can confirm a scoped class meeting roster."""
 from app.db import transaction
 from app.services import signin_engine
 from app.services.study_membership import group_roster
 from app.services.volunteer_positions import CLASS_ATTENDANCE_VIEW, get_member_volunteer_services
 
 
-POSITIONS = frozenset({"volunteer_class_counselor", "volunteer_class_monitor"})
+POSITIONS = frozenset({"volunteer_class_counselor", "volunteer_deputy_class_teacher", "volunteer_class_monitor"})
 
 
 def class_ids(services: dict) -> list[str]:
@@ -26,7 +26,7 @@ def request(actor: dict, action: str, *, class_id=None, event_id=None,
     actor_id = actor["member_id"]
     allowed = class_ids(get_member_volunteer_services(actor_id))
     if not allowed or (class_id is not None and class_id not in allowed):
-        raise PermissionError("仅班主任和班长可确认所负责班级的到场")
+        raise PermissionError("仅班主任、副班主任和班长可确认所负责班级的到场")
     payload = {"action": action, "class_ids": allowed, "actor_id": str(actor_id)}
     if class_id is not None:
         with transaction() as connection:

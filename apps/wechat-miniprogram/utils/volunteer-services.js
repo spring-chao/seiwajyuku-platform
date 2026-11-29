@@ -11,7 +11,7 @@ function resolveVolunteerServices(data) {
       Array.isArray(item.capabilities) && item.capabilities.includes("CLASS_ATTENDANCE_VIEW")
     ),
     canConfirmClassArrival: !serviceData.needs_manual_review && roles.some(item =>
-      ["volunteer_class_counselor", "volunteer_class_monitor"].includes(item.position_key) &&
+      ["volunteer_class_counselor", "volunteer_deputy_class_teacher", "volunteer_class_monitor"].includes(item.position_key) &&
       item.scope_org_unit_id && Array.isArray(item.capabilities) &&
       item.capabilities.includes("CLASS_ATTENDANCE_VIEW")
     ),
