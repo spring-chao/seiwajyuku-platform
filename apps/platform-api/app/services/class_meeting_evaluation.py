@@ -3,9 +3,11 @@ from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
+from itertools import groupby
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -13,13 +15,23 @@ from app.db import connect, execute
 from app.services import monthly_core_export, reading_weekly_export
 from app.services.audit import write_audit
 from app.services.credit_monthly_targets import monthly_target
-from app.services.credit_source_exports import _literal, _safe_text, _sheet
+from app.services.credit_source_exports import _literal, _safe_text
 from app.services.learning_requirement_policy import exemption_reason
 
 CATEGORIES = ("DAILY_READING", "GROUP_MEETING_ATTENDANCE", "CLASS_MEETING_SCORE", "EXCELLENT_SHARE")
 LABELS = ("读书打卡", "小组学习会", "班级学习会（含空巴）", "优秀检视")
 WEIGHTS = (Decimal("0.45"), Decimal("0.45"), Decimal("0.10"))
 PERCENT = "0.0%"
+# Theme tints and RGB fills from the supplied class evaluation workbook.
+GROUP_COLORS = ("B4C6E7", "F4B183", "E2EFDA", "FE9B1C", "B18791")
+CREDIT_COLORS = ("FFBA84", "00A3F5", "F2C7FF", "00B050", "FF0000")
+THIN = Side(style="thin", color="FF000000")
+DOUBLE = Side(style="double", color="FF000000")
+GRID = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+
+
+def _fill(color):
+    return PatternFill("solid", fgColor="FF" + color)
 
 
 def _credits(connection, ids, members, start, cutoff):
@@ -75,7 +87,7 @@ def _summary(book, title, groups, cutoff, target_note):
     sheet.append([None, "参考排名"])
     notes = (
         f"统计截至 {cutoff:%Y-%m-%d}。{target_note}",
-        "黄色格填写 0%–100%。教学目标与作业提交按班级核实结果填写，作业以班会日前一周为截止。",
+        "教学目标达成率与作业提交率填写 0%–100%。教学目标与作业提交按班级核实结果填写，作业以班会日前一周为截止。",
         "三项齐全后计算该组综合分。所有参评组数据齐全后显示参考前三名。同分按表内小组顺序排列，由班级确认正式结果。",
     )
     for row, note in enumerate(notes, 9):
@@ -92,8 +104,6 @@ def _summary(book, title, groups, cutoff, target_note):
         letter = get_column_letter(col)
         _literal(sheet, 2, col, _safe_text(group))
         sheet.cell(3, col, rate)
-        for row in (4, 5):
-            sheet.cell(row, col).fill = PatternFill("solid", fgColor="FFF2CC")
         rate_input.add(f"{letter}4:{letter}5")
         sheet.cell(6, col, f'=IF(AND(COUNT({letter}3:{letter}5)=3,MIN({letter}4:{letter}5)>=0,MAX({letter}4:{letter}5)<=1),ROUND(SUMPRODUCT({letter}3:{letter}5,$C$3:$C$5),6),"")')
         sheet.cell(7, col, f'=IF(COUNT({score_range})={len(groups)},RANK({letter}6,{score_range},0)+COUNTIF($D$6:{letter}6,{letter}6)-1,"")')
@@ -113,27 +123,116 @@ def _summary(book, title, groups, cutoff, target_note):
                    f'=IF(COUNT({score_range})={len(groups)},INDEX($D$2:${last}$2,1,MATCH({rank},$D$7:${last}$7,0)),"")')
     sheet.column_dimensions[get_column_letter(rank_col)].width = 12
     sheet.column_dimensions[get_column_letter(rank_col + 1)].width = 24
-    for row in (1, 2):
-        for cell in sheet[row]:
-            cell.fill = PatternFill("solid", fgColor="275747")
-            cell.font = Font(name="Arial", bold=True, color="FFFFFF")
-            cell.alignment = Alignment(vertical="center", horizontal="center")
+    header = Font(name="宋体", size=11, bold=True)
+    for row in range(2, 8):
+        sheet.row_dimensions[row].height = 35
+        for col in range(1, rank_col + 2):
+            cell = sheet.cell(row, col)
+            cell.font = header
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = GRID
+            if row == 4:
+                cell.fill = _fill("DEEBF7")
+            elif row == 6:
+                cell.fill = _fill("016A7D")
+    for col in (2, 3):
+        sheet.cell(2, col).fill = _fill("72EBEC")
+    for offset in range(len(groups)):
+        sheet.cell(2, offset + 4).fill = _fill(GROUP_COLORS[offset % len(GROUP_COLORS)])
+    for col in (rank_col, rank_col + 1):
+        sheet.cell(2, col).fill = _fill("FFFF00")
+        sheet.cell(3, col).fill = _fill("FF0000")
+        sheet.cell(3, col).font = Font(name="宋体", bold=True, color="FFFFFFFF")
+    if groups:
+        sheet.conditional_formatting.add(f"D6:{last}6",
+            FormulaRule(formula=["D7=1"], fill=_fill("FF0000"), font=Font(color="FFFFFFFF", bold=True)))
+    sheet["A1"].fill = _fill("548235")
+    sheet["A1"].font = Font(name="宋体", size=16, bold=True)
+    sheet["A1"].alignment = Alignment(horizontal="center", vertical="center")
     sheet.column_dimensions["A"].width = 8
-    sheet.column_dimensions["B"].width = 37
+    sheet.column_dimensions["B"].width = 34
     sheet.column_dimensions["C"].width = 10
-    sheet.row_dimensions[1].height = 30
-    sheet.row_dimensions[2].height = 26
-    for row in range(3, 8):
-        sheet.row_dimensions[row].height = 23
-        for col in (*range(3, len(groups)+4), 1, rank_col, rank_col+1):
-            sheet.cell(row, col).alignment = Alignment(horizontal="center", vertical="center")
-        sheet.cell(row, 2).alignment = Alignment(vertical="center", wrap_text=True)
-        if row in (6, 7):
-            for col in range(2, len(groups)+4):
-                sheet.cell(row, col).fill = PatternFill("solid", fgColor="EAF3EE")
-                sheet.cell(row, col).font = Font(bold=True, color="275747")
+    sheet.row_dimensions[1].height = 35
     sheet.freeze_panes = "D3"
 
+
+def _detail_sheet(book, title, rows, group_ids, cutoff, note):
+    sheet = book.create_sheet("班级学分表")
+    sheet.sheet_view.showGridLines = False
+    sheet.merge_cells("A1:X1")
+    _literal(sheet, 1, 1, title)
+    sheet["A1"].font = Font(name="微软雅黑", size=22, bold=True)
+    sheet["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    sheet.row_dimensions[1].height = 31
+    sheet.merge_cells("B2:X2")
+    sheet["B2"] = f"统计截至 {cutoff:%Y-%m-%d}。{note} 小组学分率按参评学员的学分合计除以满分合计。"
+    sheet["B2"].font = Font(name="微软雅黑", size=9, color="FFFF0000", bold=True)
+    sheet["B2"].alignment = Alignment(vertical="center", wrap_text=True)
+    sheet.row_dimensions[2].height = 30
+
+    side_labels = {
+        1: "序号", 2: "小组", 3: "学员姓名", 4: "学习辅导员", 20: "个人学分排名", 21: "备注",
+        22: "小组基础学分", 23: "小组基础学分率", 24: "小组学分率排名",
+    }
+    for col, label in side_labels.items():
+        sheet.cell(3, col, label)
+    sheet["E3"] = "学分维度"
+    bands = (*LABELS, "当月基础学分完成率")
+    widths = [7, 16, 15, 16, *([14, 14, 12] * 5), 14, 26, 14, 14, 14]
+    for col, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+    for band, (label, color) in enumerate(zip(bands, CREDIT_COLORS)):
+        start = 5 + band * 3
+        sheet.cell(4, start, label)
+        captions = ("学分总值", "满分总值", "总学分率") if band == 4 else ("实得学分", "满分标准", "学分率")
+        for col, caption in enumerate(captions, start):
+            sheet.cell(5, col, caption)
+            for row in (4, 5):
+                cell = sheet.cell(row, col)
+                cell.fill = _fill(color)
+                cell.font = Font(name="微软雅黑", size=12, bold=True,
+                                 color="FFFFFFFF" if band == 4 or col == start + 2 else "FFFF0000")
+
+    band_starts = {5, 8, 11, 14, 17, 20}
+    band_ends = {7, 10, 13, 16, 19, 24}
+    for row in range(3, 6):
+        sheet.row_dimensions[row].height = 26 if row == 5 else 20
+        for col in range(1, 25):
+            cell = sheet.cell(row, col)
+            if cell.fill.patternType is None:
+                cell.font = Font(name="微软雅黑", size=12, bold=True)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = Border(left=DOUBLE if col in band_starts and row == 5 else THIN,
+                                 right=DOUBLE if col in band_ends and row == 5 else THIN,
+                                 top=DOUBLE if row == 5 and 5 <= col <= 19 else THIN, bottom=THIN)
+    for col in side_labels:
+        sheet.merge_cells(start_row=3, start_column=col, end_row=5, end_column=col)
+    sheet.merge_cells("E3:S3")
+    for start in range(5, 20, 3):
+        sheet.merge_cells(start_row=4, start_column=start, end_row=4, end_column=start+2)
+
+    percent_columns = {7, 10, 13, 16, 19, 23}
+    for row_no, values in enumerate(rows, 6):
+        sheet.row_dimensions[row_no].height = 19
+        for col, value in enumerate(values, 1):
+            cell = _literal(sheet, row_no, col, value)
+            cell.font = Font(name="微软雅黑", size=11, bold=17 <= col <= 19 or col >= 22)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=col == 21)
+            cell.border = Border(left=DOUBLE if col in band_starts else THIN,
+                                 right=DOUBLE if col in band_ends else THIN, top=THIN,
+                                 bottom=DOUBLE if row_no == len(rows)+5 else THIN)
+            if col in percent_columns:
+                cell.number_format = PERCENT
+    for group_id, block in groupby(enumerate(group_ids, 6), key=lambda item: item[1]):
+        row_numbers = [row for row, _ in block]
+        if not group_id or len(row_numbers) == 1:
+            continue
+        first_row, last_row = row_numbers[0], row_numbers[-1]
+        for col in (22, 23, 24):
+            sheet.cell(first_row, col).value = next(
+                (sheet.cell(row, col).value for row in row_numbers if sheet.cell(row, col).value is not None), None)
+            sheet.merge_cells(start_row=first_row, start_column=col, end_row=last_row, end_column=col)
+    sheet.freeze_panes = "E6"
 
 def export(actor, class_id, month):
     first, cutoff = monthly_core_export.period(month)
@@ -195,18 +294,7 @@ def export(actor, class_id, month):
         if not points:
             target_note += "本期暂无可用的基础学分账本记录。"
         _summary(book, title, group_rows, cutoff, target_note)
-        headers = ["序号", "小组", "学员姓名", "学习辅导员"]
-        for label in LABELS:
-            headers.extend((label, label + "满分", label + "学分率"))
-        headers.extend(("基础学分", "基础满分", "个人基础学分率", "个人学分排名", "备注",
-                        "小组基础学分", "小组基础学分率", "小组学分率排名"))
-        sheet = _sheet(book, "班级学分表", headers, output_rows)
-        for row in sheet.iter_rows(min_row=2, max_row=1+len(output_rows)):
-            for index in (6, 9, 12, 15, 18, 22):
-                row[index].number_format = PERCENT
-        for index in (4, 7, 10, 13, 17, 18, 19, 23):
-            sheet.cell(1, index).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        sheet.freeze_panes = "E2"
+        _detail_sheet(book, title + " · 学分公示板", output_rows, [gid for _, gid, _ in details], cutoff, target_note)
         stream = BytesIO()
         book.save(stream)
         write_audit(connection, actor_user_id=actor, action="learning.credit.class_evaluation_export",
