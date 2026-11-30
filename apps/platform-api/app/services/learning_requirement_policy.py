@@ -17,6 +17,8 @@ def exemption_reason(group_name, class_name="", *, metric):
     # from the separate class_name field displayed beside the group name.
     if re.fullmatch(r".+班精进组", name):
         return "带班级前缀的精进组免学习要求，不计入参与率分子或分母"
+    if re.fullmatch(r"(?:.+班)?观摩组", name):
+        return "观摩组免学习要求，不计入参与率分子或分母"
     if metric == "group_meeting" and (name == "班委组" or klass and name == klass + "班委组"):
         return "班委组不纳入小组学习会应开及参会率要求"
     return ""

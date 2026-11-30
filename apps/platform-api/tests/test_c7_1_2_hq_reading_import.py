@@ -322,9 +322,11 @@ def test_import_is_scoped_to_selected_class_and_never_guesses_cross_class_member
 
 def test_group_types_drive_personal_and_class_rate_flags() -> None:
     fixture = _hq_fixture(
+        group_names=("1组", "2组", "精进组", "C7.1.2测试班观摩组"),
         specs=[
             {"key": "regular", "name": "普通完成", "group": "1组"},
             {"key": "advanced", "name": "精进完成", "group": "精进组"},
+            {"key": "observation", "name": "观摩完成", "group": "C7.1.2测试班观摩组"},
             {"key": "nogroup", "name": "空小组", "group": None},
             {"key": "incomplete", "name": "普通未完成", "group": "2组"},
         ]
@@ -332,6 +334,7 @@ def test_group_types_drive_personal_and_class_rate_flags() -> None:
     rows = [
         _row(name="普通完成"),
         _row(name="精进完成", group="精进组"),
+        _row(name="观摩完成", group="观摩组"),
         _row(name="空小组", group=None),
         _row(name="普通未完成", group="2组", recording="未提交"),
     ]
@@ -339,6 +342,7 @@ def test_group_types_drive_personal_and_class_rate_flags() -> None:
     mapping = {
         ("普通完成", "1组", None): fixture["member_ids"]["regular"],
         ("精进完成", "精进组", None): fixture["member_ids"]["advanced"],
+        ("观摩完成", "观摩组", None): fixture["member_ids"]["observation"],
         ("空小组", None, None): fixture["member_ids"]["nogroup"],
         ("普通未完成", "2组", None): fixture["member_ids"]["incomplete"],
     }
@@ -351,6 +355,10 @@ def test_group_types_drive_personal_and_class_rate_flags() -> None:
     assert observations["精进完成"]["group_type"] == "CLASS_REGULAR"
     assert observations["精进完成"]["personal_credit_eligible"] == 1
     assert observations["精进完成"]["class_rate_denominator_eligible"] == 1
+    assert observations["观摩完成"]["group_type"] == "CLASS_ADVANCED"
+    assert observations["观摩完成"]["personal_credit_eligible"] == 1
+    assert observations["观摩完成"]["class_rate_denominator_eligible"] == 0
+    assert observations["观摩完成"]["class_rate_numerator_eligible"] == 0
     assert observations["空小组"]["group_type"] == "NO_GROUP"
     assert observations["空小组"]["personal_credit_eligible"] == 0
     assert observations["空小组"]["eligibility_reason"] == "NO_GROUP"
@@ -367,6 +375,8 @@ def test_group_types_drive_personal_and_class_rate_flags() -> None:
     assert details["普通完成"]["projected_status"] == "READY"
     assert details["普通完成"]["projected_points"] == 1.0
     assert details["精进完成"]["projected_status"] == "READY"
+    assert details["观摩完成"]["projected_status"] == "READY"
+    assert details["观摩完成"]["projected_points"] == 1.0
     assert details["空小组"]["projected_status"] == "BLOCKED"
     assert details["普通未完成"]["projected_status"] == "BLOCKED"
     assert preview["class_rates"] == [

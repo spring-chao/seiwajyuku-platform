@@ -43,6 +43,7 @@ from app.services.learning_credits import (
     _ledger_count,
     _write_allowed,
 )
+from app.services.learning_requirement_policy import exemption_reason
 
 
 HQ_SOURCE_TYPE = "HQ_READING_EXPORT"
@@ -362,7 +363,7 @@ def _group_type(source_group_name: str | None, class_name: str) -> str:
     value = _compact(source_group_name)
     if not value:
         return NO_GROUP
-    if re.fullmatch(r".+班精进组", value):
+    if exemption_reason(value, class_name, metric="reading"):
         return CLASS_ADVANCED
     if value == "精进组":
         return CLASS_REGULAR

@@ -4,6 +4,7 @@ from datetime import UTC,datetime
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from app.db import execute,fetch_one,transaction
@@ -13,11 +14,11 @@ from test_v12_mvp import _seed_group_leader_fixture
 from test_signin_management import ENV,_operator
 
 
-def seeded_export():
+def seeded_export(exempt_group='合成班精进组'):
     f=_seed_group_leader_fixture();now=datetime.now(UTC).isoformat();token=uuid4().hex
     with transaction() as c:
         gid=execute(c,"INSERT INTO attendance_event_groups(source_key,external_group_id,org_unit_id,study_org_unit_id,title,activity_type,event_date,status,created_at,updated_at) VALUES ('signin',?,?,?,'合成实时班会','CLASS_MEETING','2026-10-25','ACTIVE',?,?)",(token,f['class_id'],f['class_id'],now,now)).lastrowid
-        execute(c,"UPDATE org_units SET name='合成班精进组' WHERE id=?",(f['other_group_id'],))
+        execute(c,"UPDATE org_units SET name=? WHERE id=?",(exempt_group,f['other_group_id']))
         execute(c,"UPDATE members SET name='合成实时新姓名' WHERE id=?",(f['member_id'],))
         sids={}
         for index,code in enumerate(('MORNING','AFTERNOON','KONPA')):
@@ -41,8 +42,11 @@ def seeded_export():
     return f,gid,sids,events,calls,engine
 
 
-def test_all_session_activity_and_onsite_downloads_share_live_rows_and_requirement_summary():
-    f,gid,sids,events,calls,engine=seeded_export()
+@pytest.mark.parametrize('group,reason',[
+    ('合成班精进组','带班级前缀的精进组免学习要求'), ('观摩组','观摩组免学习要求'),
+])
+def test_all_session_activity_and_onsite_downloads_share_live_rows_and_requirement_summary(group,reason):
+    f,gid,sids,events,calls,engine=seeded_export(group)
     with patch.dict(__import__('os').environ,ENV),TestClient(app) as client,patch.object(signin_engine,'engine_request',side_effect=engine):
         headers,_=_operator({'members:read','attendance:export'},f['class_id'])
         all_response=client.get(f'/api/v1/attendance/event-groups/{gid}/records.xlsx',headers=headers)
@@ -54,10 +58,10 @@ def test_all_session_activity_and_onsite_downloads_share_live_rows_and_requireme
         assert names['N2'].value=='2026-10-25 09:00:00'
         assert names['P1'].value=='签到标识' and names['P2'].value=='桌长' and names['P3'].value is None
         values=str([list(ws.values) for ws in book]);assert f['phone'] not in values and '合成过时同步姓名' not in values
-        assert '带班级前缀的精进组免学习要求' in values
-        assert all(row[0].value!='合成班精进组' for row in book['小组参会统计'].iter_rows(min_row=2))
+        assert reason in values
+        assert all(row[0].value!=group for row in book['小组参会统计'].iter_rows(min_row=2))
         summary={r[0].value:r[1].value for r in book['签到汇总'].iter_rows(min_row=2)}
-        assert summary['班会应参人数（排除精进组）']==1 and summary['整体去重到场']==1 and summary['总参与率（含本班师资）']==1
+        assert summary['班会应参人数（排除免考核组）']==1 and summary['整体去重到场']==1 and summary['总参与率（含本班师资）']==1
         assert book['签到汇总']['B3'].number_format=='General'
         single=client.post('/api/v1/attendance/manage/export-workbook',headers=headers,json={'event_id':sids['MORNING'][1]})
         assert single.status_code==200,single.text[:500]

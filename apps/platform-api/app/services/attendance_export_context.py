@@ -4,7 +4,7 @@ from app.db import transaction
 from app.services.attendance_registration_identity import attach_current_registration_names, registration_identities
 from app.services.learning_requirement_policy import requirement_roster, excluded_members, exemption_reason
 
-BASIS = "上午、下午合并去重，空巴、来宾及团队名额排除。整体参会率计入本班在册学长及正式服务本班的班主任、副班主任、辅导员，分母为本班在册人数；小组及学长参会率只计在册学长，未分组计入班级。各班精进组不计入任何参会率分子或分母，参会事实仍保留。"
+BASIS = "上午、下午合并去重，空巴、来宾及团队名额排除。整体参会率计入本班在册学长及正式服务本班的班主任、副班主任、辅导员，分母为本班在册人数；小组及学长参会率只计在册学长，未分组计入班级。班级精进组、观摩组不计入参会率分子或分母，参会事实仍保留。"
 TEAM_ROLES = {"EVENT_TEAM_MEMBER", "COURSE_TEAM_MEMBER", "GUEST", "NON_MEMBER"}
 
 
@@ -231,4 +231,4 @@ def apply_session_requirements(stats,result,event_id):
     stats['requirement_member_present_count'] = row['member_present_count']
     stats['requirement_present_count'] = row['present_count']
     stats['requirement_participation_rate'] = row['participation_rate']
-    stats['requirement_basis'] = '精进组不计入应参与和参与率，现场真人数仍保留其自愿参加事实'
+    stats['requirement_basis'] = '班级精进组、观摩组不计入应参人数和参与率，现场人数保留自愿参加事实'

@@ -248,7 +248,7 @@ def sharing_dataset(*, actor_user_id, report_month=None, report_as_of=None, scop
         # Each group's monthly same-class participants are distinct once.
         present=sum((r['present'] or 0) for r in meetings if r['id'] is not None)
         denominator=sum(r['roster'] for r in meetings if r['id'] is not None)
-        center['planning_note'] = ('周期政策相互冲突或月份无法唯一确认：' + '、'.join(g['class_name']+'／'+g['name'] for g in center['groups'].values() if g['policy']=='UNKNOWN')) if unknown else '按有效组织目录统计应开小组，精进组及班委组免要求'
+        center['planning_note'] = ('周期政策相互冲突或月份无法唯一确认：' + '、'.join(g['class_name']+'／'+g['name'] for g in center['groups'].values() if g['policy']=='UNKNOWN')) if unknown else '按有效组织目录统计应开小组，班级精进组、观摩组和班委组免要求'
         center.update(meetings=meetings,planned=planned,completed=finished,pending_policy_count=len(unknown),
             present=present,denominator=denominator,completion_rate=finished/planned if planned else None,
             participation_rate=present/denominator if denominator else None)
@@ -336,7 +336,7 @@ def _workbook(data):
         ws.freeze_panes = 'A7'
         note = last + 2
         ws.merge_cells(start_row=note, start_column=1, end_row=note + 1, end_column=count)
-        ws.cell(note, 1, '正常有效小组每月预定1次；精进组、班委组不纳入统计，免开展、暂停开展不计完成目标。未配置周期的正常小组按组织目录计入应开数，冲突政策单列待核对。本人参加同班其他小组会也计入本人小组月度参会率，同人同月不重复；自己小组未开会仍为待完成。30日0点锁定当月归组（2月月末），跨班调整保持当月原归属，原始记录不改。')
+        ws.cell(note, 1, '正常有效小组每月预定1次；班级精进组、观摩组和班委组不纳入统计，免开展、暂停开展不计完成目标。未配置周期的正常小组按组织目录计入应开数，冲突政策单列待核对。本人参加同班其他小组会也计入本人小组月度参会率，同人同月不重复；自己小组未开会仍为待完成。30日0点锁定当月归组（2月月末），跨班调整保持当月原归属，原始记录不改。')
         ws.cell(note, 1).alignment = Alignment(wrap_text=True, vertical='top')
         ws.cell(note, 1).font = Font(name='Microsoft YaHei', size=10, color='595959')
         ws.row_dimensions[note].height = 30
