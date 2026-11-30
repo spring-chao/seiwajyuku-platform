@@ -18,6 +18,17 @@ def test_unprefixed_or_partial_advanced_names_are_normal_groups(metric,name):
     assert not exemption_reason(name,'炎武三班',metric=metric)
 
 
+@pytest.mark.parametrize('name',['观摩组',' 炎武三班 观摩组 '])
+def test_observation_group_has_same_requirement_exemptions_as_class_advanced_group(name):
+    for metric in ('class_meeting','group_meeting','reading','sharing'):
+        assert exemption_reason(name,'炎武三班',metric=metric)
+
+
+@pytest.mark.parametrize('name',['观摩组志愿队','观摩学习小组','一班观摩组二队'])
+def test_partial_observation_names_remain_required(name):
+    assert not exemption_reason(name,'炎武三班',metric='reading')
+
+
 def test_bare_advanced_group_remains_in_requirement_roster():
     f=_seed_group_leader_fixture()
     with transaction() as c:
@@ -33,11 +44,12 @@ def test_committee_exemption_is_only_for_group_meeting_not_every_class_duty():
     assert not exemption_reason('1精进同行组','合成一班',metric='group_meeting')
 
 
-def test_roster_exemption_never_deletes_people_or_their_formal_relation():
+@pytest.mark.parametrize('group_name', ['合成班精进组', '观摩组', '合成班观摩组'])
+def test_roster_exemption_never_deletes_people_or_their_formal_relation(group_name):
     f=_seed_group_leader_fixture()
     before=fetch_one('SELECT COUNT(*) n FROM members')['n']
     with transaction() as c:
-        execute(c,"UPDATE org_units SET name='合成班精进组' WHERE id=?",(f['group_id'],))
+        execute(c,"UPDATE org_units SET name=? WHERE id=?",(group_name,f['group_id']))
         rows=requirement_roster(c,metric='class_meeting',class_id=f['class_id'],include_ungrouped=True)
         assert f['member_id'] not in {r['member_id'] for r in rows}
         assert execute(c,"SELECT 1 FROM member_org_relations WHERE member_id=? AND org_unit_id=?",(f['member_id'],f['group_id'])).fetchone()

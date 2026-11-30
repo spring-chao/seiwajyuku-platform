@@ -133,11 +133,11 @@ def workbook_bytes(data):
             ])
         session_rows.append([label,stats.get('home_class_total',stats.get('total')),stats.get('home_class_checked',stats.get('checked')),stats.get('cross_class_checked'),stats.get('guest_checked'),stats.get('onsite_total',stats.get('checked')),stats['rate']/100 if isinstance(stats.get('rate'),(int,float)) else None,stats.get('requirement_roster_count'),stats.get('requirement_present_count'),stats.get('requirement_participation_rate')])
     _append_sheet(book,'签到名单',DETAIL_HEADERS,details,(9,))
-    _append_sheet(book,'场次汇总',['场次','本班报名（含自愿参加）','本班已签到（报名口径）','外班实际到场','来宾实际到场','现场真实人数','报名签到率','应参人数（排除精进组）','应参到场（含本班师资）','班级参会率（含本班师资，排除精进组）'],session_rows,(7,10))
+    _append_sheet(book,'场次汇总',['场次','本班报名（含自愿参加）','本班已签到（报名口径）','外班实际到场','来宾实际到场','现场真实人数','报名签到率','应参人数（排除免考核组）','应参到场（含本班师资）','班级参会率（含本班师资，排除免考核组）'],session_rows,(7,10))
     total=data.get('class_statistics') or {};groups=data.get('group_totals') or {}
     summary = _append_sheet(book,'签到汇总',['统计项','数值'],[
         ['统计来源','实时签到；报名明细逐场保留，班会整体仅上午下午合并去重'],
-        ['班会应参人数（排除精进组）',total.get('roster_count')],['在册学长去重到场',total.get('member_present_count')],['额外正式本班师资到场',total.get('staff_present_count')],['整体去重到场',total.get('present_count')],['总参与率（含本班师资）',total.get('participation_rate')],['总小组参与率',groups.get('participation_rate')],['统计口径',data.get('group_statistics_basis','按所选活动场次')],['待核对',data.get('group_statistics_message','')]])
+        ['班会应参人数（排除免考核组）',total.get('roster_count')],['在册学长去重到场',total.get('member_present_count')],['额外正式本班师资到场',total.get('staff_present_count')],['整体去重到场',total.get('present_count')],['总参与率（含本班师资）',total.get('participation_rate')],['总小组参与率',groups.get('participation_rate')],['统计口径',data.get('group_statistics_basis','按所选活动场次')],['待核对',data.get('group_statistics_message','')]])
     if not total:
         summary.delete_rows(2,summary.max_row)
         for values in [['统计来源','实时签到，按当前场次报名和签到统计'],['场次数',len(data['sessions'])]]:

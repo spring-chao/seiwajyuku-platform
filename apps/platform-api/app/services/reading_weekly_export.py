@@ -209,7 +209,7 @@ def export_weekly(actor, class_id, occurred_from, occurred_to, pauses=()):
                 completed += value == '√'
                 pending |= value in ('待同步','待核对')
             item = {**member, 'values': values, 'completed': completed, 'required': required,
-                'pending': pending, 'rate': None if pending else completed/required if required else 0}
+                'pending': pending, 'rate': None if pending or exempt else completed/required if required else 0}
             key = member['group_id']
             group = groups.setdefault(key, {'name': member['group_name'], 'members': [], 'completed': 0, 'required': 0, 'pending': False})
             group['members'].append(item); group['completed'] += completed; group['required'] += required; group['pending'] |= pending

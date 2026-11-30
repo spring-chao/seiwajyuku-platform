@@ -134,10 +134,14 @@ def _learning(c, center, first, cutoff):
             completed = sum(r[1] for r in members_in_group)
             missing = sum(r[3] for r in members_in_group)
             rate = completed/required if required and not missing else None
-            analyses.append([center['name'], item['name'], members_in_group[0][0]['group_name'], len(members_in_group),
+            group_name = members_in_group[0][0]['group_name']
+            reading_note = exemption_reason(group_name, item['name'], metric='reading')
+            if not reading_note and rate is None:
+                reading_note = '读书来源或日历待补全'
+            analyses.append([center['name'], item['name'], group_name, len(members_in_group),
                              required if not any(flag is None for _, flag in calendar) else None, completed, rate,
                              sum(r[4] for r in members_in_group) or None, None,
-                             '分享率缺少普通分享完整来源；优秀分享人数仅统计已保存的优秀分享。' + ('读书来源或日历待补全。' if rate is None else '')])
+                             '分享率缺少普通分享完整来源；优秀分享人数仅统计已保存的优秀分享。' + (reading_note + '。' if reading_note else '')])
     if len(detail) > 5000:
         raise ValueError('导出名册超过5000人，请缩小组织范围')
     return calendar, detail, analyses, abnormal

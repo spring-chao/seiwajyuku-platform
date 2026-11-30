@@ -223,17 +223,14 @@ def test_changed_source_fails_closed_and_formula_like_organization_title_stays_t
     assert book.worksheets[1]['A1'].data_type=='s'
 
 
-def test_exempt_advanced_and_committee_groups_are_not_targets_or_rate_denominators():
+@pytest.mark.parametrize('group_name',['炎武三班精进组','观摩组','班委组'])
+def test_exempt_groups_are_not_targets_or_rate_denominators(group_name):
     f,s=source()
     with transaction() as c:
-        execute(c,"UPDATE org_units SET name='炎武三班精进组' WHERE id=?",(f['other_group_id'],))
+        execute(c,"UPDATE org_units SET name=? WHERE id=?",(group_name,f['other_group_id']))
     center=report(f)['centers'][0]
     assert center['planned']==1 and len(center['meetings'])==1
     assert center['completed']==1 and center['participation_rate']==1
-    with transaction() as c:
-        execute(c,"UPDATE org_units SET name='班委组' WHERE id=?",(f['other_group_id'],))
-    center=report(f)['centers'][0]
-    assert center['planned']==1 and len(center['meetings'])==1
 
 
 def test_bare_advanced_group_is_a_normal_monthly_target():

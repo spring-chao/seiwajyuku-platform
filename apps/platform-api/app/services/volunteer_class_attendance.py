@@ -153,7 +153,7 @@ def snapshot(member_id, event_id):
                        "group_statistics": row["group_statistics"], "group_totals": row["group_totals"],
                        "onsite_total": raw.get("onsite_total", raw.get("checked")),
                        "message": "本场存在待核对身份，参会率暂不展示。" if row.get("unresolved_count") else "",
-                       "basis": "仅统计本场次。本班精进组免要求；现场总人数保留外班、来宾等实际签到。"})
+                       "basis": "仅统计本场次。班级精进组、观摩组免要求；现场总人数按实际签到统计。"})
     order = {"overall": 0, "morning": 1, "afternoon": 2, "konpa": 3}
     return {"event": _event_payload(event), "scenes": sorted(scenes, key=lambda s: order[s["key"]]),
             "message": statistics.get("group_statistics_message") or "", "updated_at": datetime.now(UTC).isoformat()}

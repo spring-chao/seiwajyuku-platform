@@ -156,7 +156,9 @@ def test_template_credit_bands_and_net_credits_are_typed_and_missing_history_sta
     assert book['学习数据']['A1'].fill.fgColor == load_workbook(__import__('app.services.monthly_core_layout',fromlist=['ASSET']).ASSET)['学习数据']['A1'].fill.fgColor
 
 
-@pytest.mark.parametrize('group_name,excluded',[('C7测试班精进组',True),('精进组',False)])
+@pytest.mark.parametrize('group_name,excluded',[
+    ('C7测试班精进组',True), ('精进组',False), ('观摩组',True), ('C7测试班观摩组',True),
+])
 def test_abnormal_respects_explicit_class_prefixed_group(reading_fixture,group_name,excluded):
     f=reading_fixture
     save(f,[(f'2026-10-{d:02}','否') for d in range(5,10)])

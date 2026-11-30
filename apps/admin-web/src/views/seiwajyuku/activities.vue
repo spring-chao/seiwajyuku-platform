@@ -522,7 +522,7 @@ async function downloadDetailRecords() {
             </el-radio-group>
             <div class="detail-section__heading">
               <h3>场次汇总</h3>
-              <span>班级会顶部整体统计不随场次切换：上午、下午签到合并去重，计入本班在册学员及正式为本班服务的班主任、副班主任、辅导员；分母仍为本班在册人数。精进组不计入应参人数和参与率，现场人数保留自愿参加事实；空巴、其他跨班人员和嘉宾不计入整体参会率；各场报名、签到和积分保留在下方明细中。其他活动按原参会口径统计。</span>
+              <span>班级会顶部整体统计不随场次切换：上午、下午签到合并去重，计入本班在册学员及正式为本班服务的班主任、副班主任、辅导员；分母仍为本班在册人数。班级精进组、观摩组不计入应参人数和参与率，自愿签到计入现场人数；空巴、其他跨班人员和嘉宾不计入整体参会率；各场报名、签到和积分保留在下方明细中。其他活动按原参会口径统计。</span>
             </div>
             <el-table :data="visibleDetailSessions" size="small" stripe class="activity-table">
               <el-table-column prop="session_name" label="场次" min-width="180">
