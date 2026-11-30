@@ -18,7 +18,7 @@ from app.services.credit_monthly_targets import monthly_target, BASIC_CREDIT_TYP
 from app.services.learning_org_catalog import class_catalog, selected_class_ids
 from app.services.study_membership import current_study_relation_sql
 
-LABELS={'CLASS_MEETING_SCORE':'班会签到','DAILY_READING':'读书打卡','EXCELLENT_SHARE':'优秀分享','GROUP_MEETING_ATTENDANCE':'小组学习会','COURSE_COMPLETION':'课程完成'}
+LABELS={'CLASS_MEETING_SCORE':'班会签到','DAILY_READING':'读书打卡','EXCELLENT_SHARE':'优秀分享','GROUP_MEETING_ATTENDANCE':'小组学习会','COURSE_COMPLETION':'课程完成','MANUAL_ADJUSTMENT':'手工添加学分'}
 
 
 def entry_sources_batch(c, entries):

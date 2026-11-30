@@ -4,22 +4,29 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import time
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
+from app.core.business_time import business_today
 from app.db import atomic_transaction, connect, execute, transaction
 from app.services.audit import write_audit
 from app.services import learning_credits as credits
 from app.services import class_meeting_credits as class_credits
 from app.services import learning_activity_credits as activity_credits
 from app.services import historical_credit_import as historical_credits
+from app.services.iam import permission_allows_org
+from app.services.study_membership import CURRENT_CLASS_ID_SQL
 
 
 HISTORICAL_BATCH_TYPE = "HISTORICAL_IMPORT"
 HISTORICAL_SOURCE_TYPE = historical_credits.HISTORICAL_SOURCE_RULE_VERSION
+MANUAL_SOURCE_TYPE = credits.MANUAL_ADJUSTMENT
+MANUAL_BATCH_TYPE = "CORRECTION"
 _CONFIRMED_CLASS_MAPPING_STATUSES = {"EXACT", "AUTO_RESOLVED", "CONFIRMED_ALIAS"}
 _BATCH_STATUSES = {
     "DRAFT", "DRY_RUN", "PENDING_APPROVAL", "APPROVED", "POSTING", "POSTED",
@@ -220,6 +227,8 @@ def get_settlement_batch(*, actor_user_id: int, batch_id: int) -> dict[str, Any]
                     "source_row_number": source.get("source_row_number"),
                     "source_column_name": source.get("source_column_name"),
                 }
+            elif row["source_type"] == MANUAL_SOURCE_TYPE:
+                source_ref = {"source_type": MANUAL_SOURCE_TYPE, "reason": source.get("reason")}
             else:
                 source_ref = {"source_type": item["source_type"]}
             item_payloads.append(
@@ -550,6 +559,9 @@ def _assert_current_preview(
 ) -> None:
     source_snapshot = json.loads(row["source_snapshot_json"])
     posted_keys = posted_keys or set()
+    if row["batch_type"] == MANUAL_BATCH_TYPE and row["source_type"] == MANUAL_SOURCE_TYPE:
+        _assert_manual_preview(connection, row, source_snapshot, posted_keys)
+        return
     if row["batch_type"] == HISTORICAL_BATCH_TYPE:
         if row["source_type"] != HISTORICAL_SOURCE_TYPE:
             raise credits.LearningCreditError("历史结算批次来源不匹配")
@@ -820,6 +832,143 @@ def dry_run_historical_credit_batches(
             "ledger_write": False,
             "staging_write": False,
         }
+
+
+def _manual_rule(connection, source):
+    member_id, class_id = source["member_id"], source["class_org_unit_id"]
+    day = date.fromisoformat(source["occurred_on"])
+    member = execute(
+        connection, f"SELECT status,{CURRENT_CLASS_ID_SQL} AS class_id FROM members m WHERE m.id=?", (member_id,)
+    ).fetchone()
+    if (not member or member["status"] != "ACTIVE" or member["class_id"] != class_id
+            or activity_credits._member_relation_reason(connection, member_id, class_id, day)):
+        raise credits.LearningCreditError("学员须在所选班级在册，且学分日期须在有效归班期间")
+    binding, _ = activity_credits._resolve_binding_for_fact(
+        connection, {"class_org_unit_id": class_id, "_occurred_date": day},
+    )
+    rule = credits._bound_generic_rule(
+        connection, binding["credit_rule_version_id"] if binding else None, MANUAL_SOURCE_TYPE,
+    )
+    if (not rule or rule["credit_category"] != credits.STANDARD_LEARNING
+            or rule["credit_type"] != MANUAL_SOURCE_TYPE or rule["settlement_model"] != MANUAL_SOURCE_TYPE):
+        raise credits.LearningCreditError("学分日期没有唯一适用的手工调整规则")
+    credits._validate_post_rule(connection, {
+        "class_org_unit_id": class_id, "rule_version": rule["rule_version"],
+        "credit_category": rule["credit_category"], "credit_type": rule["credit_type"],
+    }, {**rule, "version_id": rule["rule_version_id"], "version_label": rule["rule_version"],
+        "version_status": rule["rule_version_status"]})
+    return {
+        "binding_id": int(binding["id"]), "rule_key": MANUAL_SOURCE_TYPE,
+        "rule_version": rule["rule_version"], "rule_version_id": int(rule["rule_version_id"]),
+        "definition": credits._decode(rule["rule_snapshot_json"]), "reason": source["reason"],
+    }
+
+
+def _assert_manual_preview(connection, batch, source, posted_keys):
+    rule = _manual_rule(connection, source)
+    items = execute(
+        connection, "SELECT * FROM learning_credit_settlement_batch_items WHERE batch_id=?", (batch["id"],)
+    ).fetchall()
+    item = items[0] if len(items) == 1 else None
+    day = date.fromisoformat(source["occurred_on"])
+    key = f"LC-MANUAL:{source['request_id']}"
+    if (
+        not item
+        or _fingerprint(source) != batch["source_fingerprint"]
+        or _fingerprint(rule) != batch["rule_fingerprint"]
+        or source["class_org_unit_id"] != batch["class_org_unit_id"]
+        or int(batch["proposed_entry_count"]) != 1 or int(batch["blocked_count"]) != 0
+        or str(batch["period_start"])[:10] != day.isoformat() or str(batch["period_end"])[:10] != day.isoformat()
+        or item["member_id"] != source["member_id"]
+        or item["source_type"] != MANUAL_SOURCE_TYPE or item["source_id"] != source["request_id"]
+        or item["source_snapshot_json"] != _canonical(source) or item["rule_snapshot_json"] != _canonical(rule)
+        or any(item[field] != rule[field] for field in ("rule_key", "rule_version", "rule_version_id"))
+        or item["credit_category"] != credits.STANDARD_LEARNING or item["credit_type"] != MANUAL_SOURCE_TYPE
+        or credits._normalized_entry_time(item["occurred_at"]) != day.isoformat() + "T00:00:00"
+        or item["occurred_precision"] != "EXACT_DATE" or item["occurred_year"] != day.year or item["occurred_month"] != day.month
+        or Decimal(str(item["points"])) != Decimal(source["points"])
+        or Decimal(str(batch["proposed_points"])) != Decimal(source["points"])
+        or item["idempotency_key"] != key
+        or posted_keys != ({key} if item["status"] == "POSTED" else set())
+        or bool(credits._existing_entry(connection, key)) != bool(posted_keys)
+    ):
+        raise credits.LearningCreditError("手工学分提案或规则已变化，请重新创建和审批")
+
+
+def create_manual_credit_proposal(
+    *, actor_user_id: int, member_id: int, class_id: str, occurred_on: date,
+    points: Decimal, reason: str, request_id: UUID,
+) -> dict[str, Any]:
+    if not credits.get_settings().learning_credit_batch_dry_run_enabled:
+        raise credits.LearningCreditFeatureDisabled("学分结算批次DRY-RUN写入尚未开启")
+    credits._write_allowed()
+    _require_batch_manage(actor_user_id)
+    if not permission_allows_org(actor_user_id, "plans:credit_settlement_manage", class_id):
+        raise PermissionError("班级不在当前学分结算管理授权范围内")
+    reason = reason.strip()
+    if not 1 <= len(reason) <= 500 or re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", reason):
+        raise credits.LearningCreditError("请填写不含完整手机号的入账原因（最多500字）")
+    if not points.is_finite() or not Decimal("0") < points <= Decimal("99999999.99") or points != _points(points):
+        raise credits.LearningCreditError("分值须为正数，最多两位小数")
+    if not date(2000, 1, 1) <= occurred_on <= min(business_today(), date(2100, 12, 31)):
+        raise credits.LearningCreditError("请选择有效的学分日期，日期不能晚于今天")
+    day = occurred_on.isoformat()
+    source = {
+        "member_id": member_id, "class_org_unit_id": class_id, "occurred_on": day,
+        "points": format(points, ".2f"), "reason": reason, "request_id": request_id.hex,
+    }
+    batch_no = f"LC-MANUAL-{request_id.hex}"
+    source_fp = _fingerprint(source)
+    with transaction() as connection:
+        if not _batch_tables_available(connection):
+            raise credits.LearningCreditSchemaUnavailable("学分结算表结构尚未就绪")
+        sqlite = isinstance(connection, sqlite3.Connection)
+        if sqlite and not connection.in_transaction:
+            execute(connection, "BEGIN IMMEDIATE")
+        lock = "" if sqlite else " FOR UPDATE"
+        execute(connection, "SELECT id FROM members WHERE id=?" + lock, (member_id,)).fetchone()
+        existing = execute(
+            connection,
+            "SELECT id,created_by,source_fingerprint FROM learning_credit_settlement_batches WHERE batch_no=?" + lock,
+            (batch_no,),
+        ).fetchone()
+        if existing:
+            if existing["created_by"] != actor_user_id or existing["source_fingerprint"] != source_fp:
+                raise credits.LearningCreditError("此提交编号已关联其他手工学分申请")
+            return _batch_summary(connection, int(existing["id"]), idempotent=True)
+        rule = _manual_rule(connection, source)
+        from app.services.credit_opening_balances import guard_regular_post
+        guard_regular_post(
+            connection, {"member_id": member_id, "source_type": MANUAL_SOURCE_TYPE},
+            (day, "EXACT_DATE", occurred_on.year, occurred_on.month),
+        )
+        now = credits._db_timestamp(connection)
+        batch_id = int(execute(
+            connection, "INSERT INTO learning_credit_settlement_batches "
+            "(batch_no,batch_type,source_type,class_org_unit_id,period_precision,period_start,period_end,"
+            "status,proposed_entry_count,proposed_points,blocked_count,source_snapshot_json,rule_snapshot_json,"
+            "result_snapshot_json,source_fingerprint,rule_fingerprint,created_by,created_at,updated_at) "
+            "VALUES (?,?,?,?,'EXACT_DATE',?,?,'DRY_RUN',1,?,0,?,?,?,?,?,?,?,?)",
+            (batch_no, MANUAL_BATCH_TYPE, MANUAL_SOURCE_TYPE, class_id, day, day, source["points"],
+             _canonical(source), _canonical(rule), "{}", source_fp, _fingerprint(rule), actor_user_id, now, now),
+        ).lastrowid)
+        execute(
+            connection, "INSERT INTO learning_credit_settlement_batch_items "
+            "(batch_id,member_id,source_type,source_id,source_snapshot_json,rule_key,rule_version,rule_version_id,"
+            "rule_snapshot_json,credit_category,credit_type,points,occurred_at,occurred_precision,occurred_year,"
+            "occurred_month,idempotency_key,status,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'EXACT_DATE',?,?,?,'PROPOSED',?,?)",
+            (batch_id, member_id, MANUAL_SOURCE_TYPE, request_id.hex, _canonical(source), rule["rule_key"],
+             rule["rule_version"], rule["rule_version_id"], _canonical(rule), credits.STANDARD_LEARNING,
+             MANUAL_SOURCE_TYPE, source["points"], day, occurred_on.year, occurred_on.month,
+             f"LC-MANUAL:{request_id.hex}", now, now),
+        )
+        write_audit(
+            connection, actor_user_id=actor_user_id, action="learning_credit.batch.manual_proposal",
+            resource_type="learning_credit_settlement_batch", resource_id=str(batch_id),
+            org_unit_id=class_id, after={"member_id": member_id, "points": source["points"], "occurred_on": day},
+        )
+        return _batch_summary(connection, batch_id, idempotent=False)
 
 
 def _approved_items(connection: Any, row: Any) -> list[Any]:
@@ -2214,6 +2363,10 @@ def submit_settlement_batch_for_approval(*, actor_user_id: int, batch_id: int) -
     batch_type, source_type = _batch_action_identity(actor_user_id=actor_user_id, batch_id=batch_id)
     if batch_type == HISTORICAL_BATCH_TYPE:
         return submit_historical_credit_batch_for_approval(actor_user_id=actor_user_id, batch_id=batch_id)
+    if batch_type == MANUAL_BATCH_TYPE and source_type == MANUAL_SOURCE_TYPE:
+        return _submit_batch_for_approval(
+            actor_user_id=actor_user_id, batch_id=batch_id, source_type=source_type, batch_type=batch_type,
+        )
     submitters = {
         "STUDY_MEETING": submit_study_meeting_batch_for_approval,
         "CLASS_MEETING": submit_class_meeting_batch_for_approval,
@@ -2230,6 +2383,10 @@ def approve_settlement_batch(*, actor_user_id: int, batch_id: int) -> dict[str, 
     batch_type, source_type = _batch_action_identity(actor_user_id=actor_user_id, batch_id=batch_id)
     if batch_type == HISTORICAL_BATCH_TYPE:
         return approve_historical_credit_batch(actor_user_id=actor_user_id, batch_id=batch_id)
+    if batch_type == MANUAL_BATCH_TYPE and source_type == MANUAL_SOURCE_TYPE:
+        return _approve_batch(
+            actor_user_id=actor_user_id, batch_id=batch_id, source_type=source_type, batch_type=batch_type,
+        )
     approvers = {
         "STUDY_MEETING": approve_study_meeting_batch,
         "CLASS_MEETING": approve_class_meeting_batch,
@@ -2249,6 +2406,11 @@ def post_settlement_batch(
     if batch_type == HISTORICAL_BATCH_TYPE:
         return post_historical_credit_batch(
             actor_user_id=actor_user_id, batch_id=batch_id,
+            resume_partial_failure=resume_partial_failure,
+        )
+    if batch_type == MANUAL_BATCH_TYPE and source_type == MANUAL_SOURCE_TYPE:
+        return _post_batch(
+            actor_user_id=actor_user_id, batch_id=batch_id, source_type=source_type, batch_type=batch_type,
             resume_partial_failure=resume_partial_failure,
         )
     posters = {

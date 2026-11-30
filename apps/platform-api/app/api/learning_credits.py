@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.auth import require_permission
+from app.services.credit_ledger_directory import list_ledger_organizations, search_adjustment_members
 from app.services.learning_credits import (
     LearningCreditError,
     LearningCreditSchemaUnavailable,
@@ -56,6 +60,7 @@ from app.services.historical_credit_review import (
 from app.services.credit_settlement_batches import (
     approve_settlement_batch,
     close_settlement_batch,
+    create_manual_credit_proposal,
     approve_historical_credit_batch,
     dry_run_class_meeting_batch as create_class_meeting_settlement_batch,
     dry_run_daily_reading_batch,
@@ -77,6 +82,16 @@ router = APIRouter(prefix="/api/v1/learning-credits", tags=["learning-credits"])
 
 class ReversalPayload(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
+
+
+class ManualCreditPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    member_id: int = Field(gt=0)
+    class_id: str = Field(min_length=1, max_length=64)
+    occurred_on: date
+    points: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    reason: str = Field(min_length=1, max_length=500)
+    request_id: UUID
 
 
 class LearningActivityFactPayload(BaseModel):
@@ -991,6 +1006,10 @@ def dry_run_study_meeting_batch(
 @router.get("/entries")
 def credit_entries(
     member_id: int | None = Query(default=None, ge=1),
+    member_name: str | None = Query(default=None, max_length=100),
+    center_id: str | None = Query(default=None, max_length=64),
+    class_id: str | None = Query(default=None, max_length=64),
+    group_id: str | None = Query(default=None, max_length=64),
     occurred_from: str | None = Query(default=None, max_length=32),
     occurred_to: str | None = Query(default=None, max_length=32),
     credit_category: str | None = Query(default=None, max_length=32),
@@ -1000,10 +1019,39 @@ def credit_entries(
     try:
         data = list_credit_entries(
             actor_user_id=user["id"], member_id=member_id,
+            member_name=member_name, center_id=center_id, class_id=class_id, group_id=group_id,
             occurred_from=occurred_from, occurred_to=occurred_to,
             credit_category=credit_category, source_type=source_type,
         )
         return {"success": True, "data": {"entries": data}}
+    except (LearningCreditError, PermissionError) as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/ledger-organizations")
+def credit_ledger_organizations(user: dict = Depends(require_permission("plans:credit_settlement_preview"))) -> dict:
+    return {"success": True, "data": list_ledger_organizations(user["id"])}
+
+
+@router.get("/manual-adjustments/members")
+def manual_credit_members(
+    class_id: str = Query(min_length=1, max_length=64),
+    name: str = Query(min_length=1, max_length=100),
+    user: dict = Depends(require_permission("plans:credit_settlement_manage")),
+) -> dict:
+    try:
+        return {"success": True, "data": search_adjustment_members(user["id"], class_id, name)}
+    except PermissionError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/manual-adjustments")
+def manual_credit_adjustment(
+    payload: ManualCreditPayload,
+    user: dict = Depends(require_permission("plans:credit_settlement_manage")),
+) -> dict:
+    try:
+        return {"success": True, "data": create_manual_credit_proposal(actor_user_id=user["id"], **payload.model_dump())}
     except (LearningCreditError, PermissionError) as exc:
         raise _error(exc) from exc
 

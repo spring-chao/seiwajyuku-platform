@@ -27,6 +27,7 @@ _CREDIT_TYPE_LABELS = {
     "CLASS_MEETING_SCORE": "班级学习日",
     "DAILY_READING": "每日读书",
     "EXCELLENT_SHARE": "优秀分享",
+    "MANUAL_ADJUSTMENT": "手工添加学分",
     "LEGACY_READING_AND_SHARE": "历史每日读书及分享",
     "LEGACY_CLASS_MEETING": "历史班级学习日",
 }

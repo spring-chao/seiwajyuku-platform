@@ -114,6 +114,7 @@ export type HistoricalBatchDryRunResult = {
 };
 
 export type LearningCreditLedgerEntry = {
+  manual_reason?: string | null;
   import_sources?: { import_id: number; original_filename: string; excel_row: number; source_reference: string; source_kind: string }[];
   id: number;
   member_id: number;
@@ -206,6 +207,10 @@ export const closeSettlementBatch = (batchId: number) =>
 
 export const getLearningCreditEntries = (params?: {
   member_id?: number;
+  member_name?: string;
+  center_id?: string;
+  class_id?: string;
+  group_id?: string;
   occurred_from?: string;
   occurred_to?: string;
   credit_category?: string;
@@ -213,6 +218,36 @@ export const getLearningCreditEntries = (params?: {
 }) =>
   http.request<{ success: boolean; data: { entries: LearningCreditLedgerEntry[] } }>(
     "get", "/api/v1/learning-credits/entries", { params }
+  );
+
+export type CreditLedgerOrganizations = {
+  centers: { id: string; name: string }[];
+  classes: { id: string; name: string; center_id: string | null; is_active: boolean; can_add_manual: boolean }[];
+  groups: { id: string; name: string; class_id: string }[];
+};
+
+export type ManualCreditMember = { id: number; name: string; member_code: string; group_name: string | null };
+
+export const getCreditLedgerOrganizations = () =>
+  http.request<{ success: boolean; data: CreditLedgerOrganizations }>(
+    "get", "/api/v1/learning-credits/ledger-organizations"
+  );
+
+export const searchManualCreditMembers = (params: { class_id: string; name: string }) =>
+  http.request<{ success: boolean; data: ManualCreditMember[] }>(
+    "get", "/api/v1/learning-credits/manual-adjustments/members", { params }
+  );
+
+export const createManualCreditProposal = (data: {
+  member_id: number;
+  class_id: string;
+  occurred_on: string;
+  points: string;
+  reason: string;
+  request_id: string;
+}) =>
+  http.request<{ success: boolean; data: SettlementBatchActionResult }>(
+    "post", "/api/v1/learning-credits/manual-adjustments", { data }
   );
 
 export const getCreditLedgerOverview = () =>
