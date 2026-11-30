@@ -19,13 +19,16 @@ from app.core.settings import get_settings
 from app.db import connect, execute, fetch_all, fetch_one, transaction
 from app.services.audit import write_audit
 from app.services.credit_rule_mapping import bound_course_rule_version, bound_generic_rule
+from app.services.credit_ledger_directory import ledger_org_catalog, name_pattern
 from app.services.iam import accessible_org_ids, user_context
+from app.services.study_membership import CURRENT_CLASS_ID_SQL, CURRENT_GROUP_ID_SQL
 
 
 STANDARD_LEARNING = "STANDARD_LEARNING"
 EXTENSION_ACTIVITY = "EXTENSION_ACTIVITY"
 GROUP_MEETING_ATTENDANCE = "GROUP_MEETING_ATTENDANCE"
 COURSE_COMPLETION = "COURSE_COMPLETION"
+MANUAL_ADJUSTMENT = "MANUAL_ADJUSTMENT"
 OCCURRED_EXACT_DATE = "EXACT_DATE"
 OCCURRED_MONTH = "MONTH"
 OCCURRED_YEAR = "YEAR"
@@ -623,6 +626,8 @@ def dry_run_study_meetings(
 
 def list_credit_entries(
     *, actor_user_id: int, member_id: int | None = None,
+    member_name: str | None = None, center_id: str | None = None,
+    class_id: str | None = None, group_id: str | None = None,
     occurred_from: str | None = None, occurred_to: str | None = None,
     credit_category: str | None = None, source_type: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -634,6 +639,9 @@ def list_credit_entries(
     if member_id is not None:
         conditions.append("e.member_id=?")
         params.append(member_id)
+    if member_name and member_name.strip():
+        conditions.append("m.name LIKE ? ESCAPE '!'")
+        params.append(name_pattern(member_name.strip()))
     if occurred_from:
         try:
             lower = date.fromisoformat(occurred_from[:10])
@@ -669,6 +677,20 @@ def list_credit_entries(
         params.extend(sorted(allowed))
     connection = connect()
     try:
+        if center_id:
+            scoped_classes = [
+                row["id"] for row in ledger_org_catalog(connection, allowed)["classes"] if row["center_id"] == center_id
+            ]
+            if not scoped_classes:
+                return []
+            conditions.append("e.class_org_unit_id IN (" + ",".join("?" for _ in scoped_classes) + ")")
+            params.extend(scoped_classes)
+        if class_id:
+            conditions.append("e.class_org_unit_id=?")
+            params.append(class_id)
+        if group_id:
+            conditions.append(f"{CURRENT_GROUP_ID_SQL}=? AND e.class_org_unit_id={CURRENT_CLASS_ID_SQL}")
+            params.append(group_id)
         source = _ledger_read_source(connection)
         rows = execute(
             connection,
@@ -688,7 +710,12 @@ def list_credit_entries(
     try:
         entries = [dict(row) for row in rows]
         traces = entry_sources_batch(trace_connection, entries)
-        return [{**_entry_payload(row), 'import_sources': traces.get(row['id'], [])} for row in entries]
+        return [
+            {**_entry_payload(row), "import_sources": traces.get(row["id"], []),
+             **({"manual_reason": _decode(row["rule_snapshot_json"]).get("reason")}
+                if row["source_type"] == MANUAL_ADJUSTMENT else {})}
+            for row in entries
+        ]
     finally:
         trace_connection.close()
 

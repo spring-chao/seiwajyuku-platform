@@ -6,6 +6,7 @@ import { creditSettlementErrorMessage } from "@/utils/creditSettlementError";
 import CreditOpeningBalances from "./components/CreditOpeningBalances.vue";
 import CreditYearAllocations from "./components/CreditYearAllocations.vue";
 import CreditSourceImports from "./components/CreditSourceImports.vue";
+import ManualCreditDialog from "./components/ManualCreditDialog.vue";
 import {
   approveSettlementBatch,
   closeSettlementBatch,
@@ -16,6 +17,7 @@ import {
   getSettlementBatch,
   getSettlementBatches,
   getCreditLedgerOverview,
+  getCreditLedgerOrganizations,
   getLearningCreditEntries,
   postSettlementBatch,
   reconcileStalePostingBatch,
@@ -23,6 +25,7 @@ import {
   submitSettlementBatch,
   type LearningCreditLedgerEntry,
   type CreditLedgerOverview,
+  type CreditLedgerOrganizations,
   type SettlementBatchDetail,
   type SettlementBatchList,
   type SettlementBatchListItem,
@@ -50,6 +53,7 @@ const overviewLoading = ref(false);
 const acting = ref(false);
 const error = ref("");
 const ledgerError = ref("");
+const ledgerOrganizationsError = ref("");
 const overviewError = ref("");
 const response = ref<SettlementBatchList>();
 const batches = ref<SettlementBatchListItem[]>([]);
@@ -59,6 +63,8 @@ const detailLoading = ref(false);
 const detail = ref<SettlementBatchDetail>();
 const ledgerEntries = ref<LearningCreditLedgerEntry[]>([]);
 const ledgerOverview = ref<CreditLedgerOverview>();
+const organizations = ref<CreditLedgerOrganizations>({ centers: [], classes: [], groups: [] });
+const manualVisible = ref(false);
 const sourceKind = ref<SourceKind>("STUDY_MEETING");
 const sourceId = ref("");
 const activityForm = reactive({
@@ -71,11 +77,30 @@ const filters = reactive<{
   batch_type: "" | SettlementBatchType;
 }>({ status: "", batch_type: "" });
 const ledgerFilters = reactive({
-  member_id: "",
+  member_name: "",
+  center_id: "",
+  class_id: "",
+  group_id: "",
   occurred_from: "",
   occurred_to: "",
   credit_category: ""
 });
+const ledgerClasses = computed(() => organizations.value.classes.filter(
+  row => !ledgerFilters.center_id || row.center_id === ledgerFilters.center_id
+));
+const ledgerGroups = computed(() => {
+  const classIds = new Set(ledgerClasses.value.map(row => row.id));
+  return organizations.value.groups.filter(row => classIds.has(row.class_id)
+    && (!ledgerFilters.class_id || row.class_id === ledgerFilters.class_id));
+});
+const manualClassId = computed(() => ledgerFilters.class_id
+  || ledgerGroups.value.find(row => row.id === ledgerFilters.group_id)?.class_id || "");
+const ledgerClassLabel = (row: CreditLedgerOrganizations["classes"][number]) =>
+  [ledgerFilters.center_id ? "" : organizations.value.centers.find(center => center.id === row.center_id)?.name,
+    row.name].filter(Boolean).join(" / ");
+const ledgerGroupLabel = (row: CreditLedgerOrganizations["groups"][number]) =>
+  [ledgerFilters.class_id ? "" : organizations.value.classes.find(item => item.id === row.class_id)?.name,
+    row.name].filter(Boolean).join(" / ");
 
 const gate = (key: keyof SettlementBatchList["feature_gates"]) =>
   response.value?.feature_gates[key] === true;
@@ -90,7 +115,8 @@ const statusType = (status: SettlementBatchStatus) => ({
 }[status] as "info" | "warning" | "success" | "primary" | "danger");
 const sourceLabel = (source: string) => ({
   STUDY_MEETING: "小组学习会", CLASS_MEETING: "班级学习会",
-  DAILY_READING: "每日读书", EXCELLENT_SHARE: "优秀分享", LEGACY_SUZHOU_2026_V1: "历史学分"
+  DAILY_READING: "每日读书", EXCELLENT_SHARE: "优秀分享", LEGACY_SUZHOU_2026_V1: "历史学分",
+  MANUAL_ADJUSTMENT: "手工添加学分"
 }[source] || source);
 const periodLabel = (row: any) => {
   if (row.period_precision === "YEAR") return `${row.period_year} 年`;
@@ -123,16 +149,15 @@ const loadBatches = async () => {
 };
 
 const loadLedger = async () => {
-  if (!canReadLedger.value) return;
+  if (!canReadLedger.value || ledgerLoading.value) return;
   ledgerLoading.value = true;
   ledgerError.value = "";
   try {
-    const memberId = ledgerFilters.member_id.trim() ? Number(ledgerFilters.member_id) : undefined;
-    if (memberId !== undefined && (!Number.isSafeInteger(memberId) || memberId < 1)) {
-      throw new Error("学员 ID 必须为正整数");
-    }
     const result = await getLearningCreditEntries({
-      member_id: memberId,
+      member_name: ledgerFilters.member_name.trim() || undefined,
+      center_id: ledgerFilters.center_id || undefined,
+      class_id: ledgerFilters.class_id || undefined,
+      group_id: ledgerFilters.group_id || undefined,
       occurred_from: ledgerFilters.occurred_from || undefined,
       occurred_to: ledgerFilters.occurred_to || undefined,
       credit_category: ledgerFilters.credit_category || undefined
@@ -159,8 +184,18 @@ const loadLedgerOverview = async () => {
   }
 };
 
+const loadLedgerOrganizations = async () => {
+  if (!canReadLedger.value) return;
+  try {
+    organizations.value = (await getCreditLedgerOrganizations()).data;
+    ledgerOrganizationsError.value = "";
+  } catch (err) {
+    ledgerOrganizationsError.value = errorMessage(err, "学分组织选项读取失败", "query");
+  }
+};
+
 const refreshLedger = async () => {
-  await Promise.all([loadLedger(), loadLedgerOverview()]);
+  await Promise.all([loadLedger(), loadLedgerOverview(), loadLedgerOrganizations()]);
 };
 
 const categoryLabel = (category: string) => ({
@@ -180,6 +215,10 @@ const openDetail = async (batch: any) => {
   } finally {
     detailLoading.value = false;
   }
+};
+
+const showManualProposal = async (id: number) => {
+  await Promise.all([openDetail({ id }), loadBatches()]);
 };
 
 const runDryRun = async () => {
@@ -476,7 +515,12 @@ onMounted(() => {
       <template #header>
         <div class="section-header">
           <div><span class="section-title">正式学分总览</span><span class="muted">期初余额见上方导入记录，下表展示学习活动入账明细</span></div>
-          <el-button v-if="canReadLedger" :loading="ledgerLoading || overviewLoading" @click="refreshLedger">刷新账本</el-button>
+          <div v-if="canReadLedger" class="ledger-actions">
+            <el-button :loading="ledgerLoading || overviewLoading" @click="refreshLedger">刷新账本</el-button>
+            <el-button v-if="canManage" type="primary"
+              :disabled="!writesReady || !organizations.classes.some(row => row.can_add_manual)"
+              @click="manualVisible = true">手工添加学分</el-button>
+          </div>
         </div>
       </template>
       <el-alert
@@ -497,8 +541,25 @@ onMounted(() => {
             <small>{{ item.entry_count }} 条</small>
           </div>
         </div>
-        <el-form inline class="ledger-filters" @submit.prevent="loadLedger">
-          <el-form-item label="学员 ID"><el-input v-model="ledgerFilters.member_id" type="number" min="1" placeholder="可选" /></el-form-item>
+        <el-alert v-if="ledgerOrganizationsError" class="notice" :title="ledgerOrganizationsError" type="warning" :closable="false" />
+        <el-form inline class="ledger-filters" :disabled="ledgerLoading" @submit.prevent="loadLedger">
+          <el-form-item label="学员姓名"><el-input v-model="ledgerFilters.member_name" clearable maxlength="100" placeholder="输入姓名" /></el-form-item>
+          <el-form-item label="分中心">
+            <el-select v-model="ledgerFilters.center_id" clearable filterable placeholder="全部分中心"
+              @change="ledgerFilters.class_id = ''; ledgerFilters.group_id = ''">
+              <el-option v-for="row in organizations.centers" :key="row.id" :label="row.name" :value="row.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="班级">
+            <el-select v-model="ledgerFilters.class_id" clearable filterable placeholder="全部班级" @change="ledgerFilters.group_id = ''">
+              <el-option v-for="row in ledgerClasses" :key="row.id" :label="ledgerClassLabel(row)" :value="row.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="小组">
+            <el-select v-model="ledgerFilters.group_id" clearable filterable placeholder="全部小组">
+              <el-option v-for="row in ledgerGroups" :key="row.id" :label="ledgerGroupLabel(row)" :value="row.id" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="类别">
             <el-select v-model="ledgerFilters.credit_category" clearable placeholder="全部类别">
               <el-option label="标准学习" value="STANDARD_LEARNING" />
@@ -518,9 +579,9 @@ onMounted(() => {
           <el-table-column prop="id" label="账本 ID" width="100" />
           <el-table-column label="学员" min-width="145"><template #default="{ row }">{{ row.member_name }} <span class="muted">#{{ row.member_id }}</span></template></el-table-column>
           <el-table-column label="分值" width="100"><template #default="{ row }"><span :class="Number(row.points) < 0 ? 'negative-points' : ''">{{ Number(row.points).toFixed(2) }}</span></template></el-table-column>
-          <el-table-column label="类别 / 类型" min-width="170"><template #default="{ row }">{{ row.credit_category === "STANDARD_LEARNING" ? "标准学习" : row.credit_category === "EXTENSION_ACTIVITY" ? "拓展活动" : row.credit_category }}<br /><span class="muted">{{ row.credit_type }}</span></template></el-table-column>
+          <el-table-column label="类别 / 类型" min-width="170"><template #default="{ row }">{{ categoryLabel(row.credit_category) }}<br /><span class="muted">{{ row.credit_type === "MANUAL_ADJUSTMENT" ? "手工调整" : row.credit_type }}</span></template></el-table-column>
           <el-table-column label="期间" width="120"><template #default="{ row }">{{ row.period_display || "—" }}<br /><span class="muted">{{ row.occurred_precision }}</span></template></el-table-column>
-          <el-table-column label="来源追踪" min-width="190"><template #default="{ row }">{{ sourceLabel(row.source_type) }}<br /><span class="muted">{{ row.source_id }}</span></template></el-table-column>
+          <el-table-column label="来源追踪" min-width="190"><template #default="{ row }">{{ sourceLabel(row.source_type) }}<br /><span class="muted">{{ row.manual_reason || row.source_id }}</span></template></el-table-column>
           <el-table-column label="规则版本" min-width="150"><template #default="{ row }">{{ row.rule_key || "—" }}<br /><span class="muted">{{ row.rule_version || "—" }}</span></template></el-table-column>
           <el-table-column label="入账时间" min-width="170"><template #default="{ row }">{{ row.posted_at || "—" }}</template></el-table-column>
           <el-table-column label="冲销关系" min-width="145"><template #default="{ row }">
@@ -540,7 +601,9 @@ onMounted(() => {
             <span v-else class="muted">只读</span>
           </template></el-table-column>
         </el-table>
-        <div class="muted ledger-limit">最多返回 1000 条；筛选日期、类别或学员可缩小查询范围。账本金额不会在此页面编辑。</div>
+        <div class="muted ledger-limit">最多返回 1000 条。分中心、班级按账本归属筛选，小组按当前正式归组筛选。</div>
+        <ManualCreditDialog v-model="manualVisible" :organizations="organizations"
+          :initial-class-id="manualClassId" @created="showManualProposal" />
       </template>
     </el-card>
 
@@ -610,7 +673,7 @@ onMounted(() => {
           </div>
           <el-table :data="detail.items" row-key="id" class="item-table" empty-text="没有批次条目">
             <el-table-column label="学员" width="110"><template #default="{ row }">{{ row.member_name_masked }}</template></el-table-column>
-            <el-table-column label="来源追踪" min-width="170"><template #default="{ row }">{{ row.source_ref?.source_sheet ? `${row.source_ref.source_sheet} · 第${row.source_ref.source_row_number}行 · ${row.source_ref.source_column_name || ""}` : sourceLabel(row.source_ref?.source_type || detail!.source_type) }}</template></el-table-column>
+            <el-table-column label="来源追踪" min-width="170"><template #default="{ row }">{{ row.source_ref?.source_sheet ? `${row.source_ref.source_sheet} · 第${row.source_ref.source_row_number}行 · ${row.source_ref.source_column_name || ""}` : sourceLabel(row.source_ref?.source_type || detail!.source_type) }}<div v-if="row.source_ref?.reason" class="muted">{{ row.source_ref.reason }}</div></template></el-table-column>
             <el-table-column label="规则" min-width="150"><template #default="{ row }">{{ row.rule_key || "—" }}<br /><span class="muted">{{ row.rule_version || "—" }}</span></template></el-table-column>
             <el-table-column label="分值" width="90"><template #default="{ row }">{{ row.points ?? "—" }}</template></el-table-column>
             <el-table-column label="期间" width="105"><template #default="{ row }">{{ row.period_precision === "YEAR" ? `${row.period_year}年` : row.period_precision === "MONTH" ? `${row.period_year}-${String(row.period_month || 0).padStart(2, "0")}` : `${row.period_year}年` }}</template></el-table-column>
@@ -631,6 +694,9 @@ onMounted(() => {
 .notice { margin-top:14px; }
 .dry-run-card,.batch-card { margin-top:16px; }
 .ledger-card { margin-top:16px; }
+.ledger-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.ledger-actions :deep(.el-button + .el-button) { margin-left:0; }
+.ledger-filters :deep(.el-select), .ledger-filters :deep(.el-input:not(.el-date-editor)) { width:170px; }
 .batch-status-summary { display:flex; flex-wrap:wrap; gap:16px; padding:0 0 12px; color:var(--el-text-color-secondary); font-size:13px; }
 .overview-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:16px; }
 .overview-item { display:flex; flex-direction:column; gap:4px; border:1px solid var(--el-border-color-lighter); border-radius:6px; padding:12px 14px; color:var(--el-text-color-secondary); font-size:13px; }

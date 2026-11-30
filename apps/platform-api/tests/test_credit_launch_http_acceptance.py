@@ -10,11 +10,13 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from app.core.business_time import business_today
 from app.core.security import create_token
-from app.db import fetch_all, fetch_one
+from app.db import execute, fetch_all, fetch_one, transaction
 from app.main import app
 from test_class_meeting_credits import _create_class_meeting
 from test_learning_credit_ledger import _use_credit_plan
+from test_signin_management import _operator
 from test_study_meeting_evidence import photo
 from test_v12_mvp import _seed_group_leader_fixture
 
@@ -160,3 +162,77 @@ def test_class_batch_http_create_freezes_existing_scores_without_post(monkeypatc
         repeated = data(client.post(url, headers=headers))
         assert repeated["id"] == batch["id"] and repeated["idempotent"] is True
         assert ledger_count() == before
+
+
+def test_manual_credit_proposal_and_scoped_ledger_filters(monkeypatch):
+    for key in (
+        "IDENTITY_AUTHORIZATION_ENABLED", "IDENTITY_ADMIN_WRITES_ENABLED",
+        "LEARNING_CREDIT_BATCH_DRY_RUN_ENABLED", "LEARNING_CREDIT_BATCH_APPROVAL_ENABLED",
+        "LEARNING_CREDIT_BATCH_POST_ENABLED", "LEARNING_CREDIT_SETTLEMENT_ENABLED",
+    ):
+        monkeypatch.setenv(key, "true")
+    f = _seed_group_leader_fixture()
+    _use_credit_plan(f)
+    with transaction() as connection:
+        binding = execute(connection, "SELECT credit_rule_version_id FROM class_learning_bindings WHERE class_org_unit_id=?",
+                          (f["class_id"],)).fetchone()
+        execute(connection, "INSERT INTO learning_credit_rules "
+                "(rule_version_id,rule_key,credit_category,credit_type,settlement_model,rule_snapshot_json,created_at,updated_at) "
+                "VALUES (?,'MANUAL_ADJUSTMENT','STANDARD_LEARNING','MANUAL_ADJUSTMENT','MANUAL_ADJUSTMENT','{}',"
+                "'2026-09-06','2026-09-06')", (binding["credit_rule_version_id"],))
+    center_id = fetch_one("SELECT parent_id FROM org_units WHERE id=?", (f["class_id"],))["parent_id"]
+    admin = fetch_one("SELECT id,token_version FROM app_users WHERE username='admin'")
+    admin_headers = {"Authorization": "Bearer " + create_token(
+        admin["id"], admin["token_version"], "access", timedelta(minutes=5),
+    )}
+    url = "/api/v1/learning-credits"
+    payload = {"member_id": f["member_id"], "class_id": f["class_id"], "occurred_on": business_today().isoformat(),
+               "points": "2.50", "reason": "补记已核对的学分", "request_id": str(uuid4())}
+    before = ledger_count()
+    with TestClient(app) as client:
+        creator = staff(client, admin_headers, role="credit_settlement_approver", org_id=f["class_id"])
+        reviewer = staff(client, admin_headers, role="credit_settlement_approver", org_id=f["class_id"])
+        actor_elsewhere = staff(client, admin_headers, role="credit_settlement_approver", org_id=f["other_class_id"])
+        poster = staff(client, admin_headers, role="credit_settlement_poster", org_id=f["class_id"])
+        viewer, _ = _operator({"plans:credit_settlement_preview"}, f["class_id"])
+        options = data(client.get(url + "/ledger-organizations", headers=creator))
+        assert {row["id"] for row in options["classes"]} == {f["class_id"]}
+        assert options["centers"][0]["id"] == center_id
+        params = {"class_id": f["class_id"], "name": "组长"}
+        candidates = data(client.get(url + "/manual-adjustments/members", headers=creator, params=params))
+        assert {row["id"] for row in candidates} == {f["member_id"]}
+        assert set(candidates[0]) == {"id", "name", "member_code", "group_name"}
+        assert client.get(url + "/manual-adjustments/members", headers=actor_elsewhere, params=params).status_code == 403
+        assert data(client.get(url + "/ledger-organizations", headers=viewer))["classes"][0]["can_add_manual"] is False
+        assert client.post(url + "/manual-adjustments", headers=viewer, json=payload).status_code == 403
+        assert client.post(url + "/manual-adjustments", headers=actor_elsewhere, json=payload).status_code == 403
+        assert client.post(url + "/manual-adjustments", headers=creator, json={**payload, "points": "-1"}).status_code == 422
+        assert client.post(url + "/manual-adjustments", headers=creator,
+                           json={**payload, "member_id": f["foreign_member_id"]}).status_code == 400
+        monkeypatch.setenv("LEARNING_CREDIT_BATCH_DRY_RUN_ENABLED", "false")
+        assert client.post(url + "/manual-adjustments", headers=creator, json=payload).status_code == 400
+        monkeypatch.setenv("LEARNING_CREDIT_BATCH_DRY_RUN_ENABLED", "true")
+        batch = data(client.post(url + "/manual-adjustments", headers=creator, json=payload))
+        repeated = data(client.post(url + "/manual-adjustments", headers=creator, json=payload))
+        assert repeated["id"] == batch["id"] and repeated["idempotent"]
+        assert client.post(url + "/manual-adjustments", headers=creator,
+                           json={**payload, "points": "3.00"}).status_code == 400
+        assert batch["status"] == "DRY_RUN" and ledger_count() == before
+        detail = f"{BASE}/{batch['id']}"
+        assert data(client.get(detail, headers=reviewer))["items"][0]["source_ref"]["reason"] == payload["reason"]
+        assert client.post(detail + "/post", headers=poster, json={}).status_code == 400
+        data(client.post(detail + "/submit-approval", headers=creator))
+        assert client.post(detail + "/approve", headers=creator).status_code == 403
+        assert client.post(detail + "/approve", headers=actor_elsewhere).status_code == 403
+        data(client.post(detail + "/approve", headers=reviewer))
+        assert ledger_count() == before
+        posted = data(client.post(detail + "/post", headers=poster, json={}))
+        assert posted["status"] == "POSTED" and posted["posted_points"] == "2.50"
+        assert data(client.post(detail + "/post", headers=poster, json={}))["idempotent"]
+        assert ledger_count() == before + 1
+        filters = {"member_name": "组长", "center_id": center_id, "class_id": f["class_id"], "group_id": f["group_id"]}
+        entries = data(client.get(url + "/entries", headers=creator, params=filters))["entries"]
+        assert len(entries) == 1 and entries[0]["manual_reason"] == payload["reason"]
+        assert data(client.get(url + "/entries", headers=actor_elsewhere, params=filters))["entries"] == []
+        for changes in ({"member_name": "%"}, {"class_id": f["other_class_id"]}, {"group_id": f["other_group_id"]}):
+            assert data(client.get(url + "/entries", headers=creator, params={**filters, **changes}))["entries"] == []
