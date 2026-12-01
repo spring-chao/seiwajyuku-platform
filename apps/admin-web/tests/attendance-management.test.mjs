@@ -460,8 +460,20 @@ function harness(api = async () => ({ ok: true }), xlsx = XLSXModule, dialogs = 
       "\nglobalThis.state = { konpaSummary, konpaIntentCounts, konpaLoadError, selected, workspaceVisible, activeEventId, stats, people, personFilter, personKeyword, selectedCheckins, detailLoading, importTarget, importAttendees, importGroupField, preview, previewFingerprint, error, editor, regionId, editingId, classOptions, groupOptions, orgOptions, organizations, rosterOptions, rosterMembers, rosterSource, rosterVersion, rosterOptionId, code, codeEvent, codeVersion, codeKind, editorActivityTypes, creationAttendees, creationPreview, creationPreviewFingerprint }; globalThis.actions = { eventName, sessionName, selectEvent, confirmEvent, previewImport, applyImport, saveEditor, createCode, openCommonCode, previewCreation, openEditor, confirmPerson, confirmSelectedCheckins, selectAllCheckins, exportExcel };",
     context
   );
+  vm.runInContext("globalThis.state.autoRefresh = autoRefresh;", context);
   return { state: context.state, actions: context.actions, calls, downloaded };
 }
+
+test("onsite auto-refresh starts off and is reset when opening another event", async () => {
+  const ui = harness(async () => ({}));
+  assert.equal(ui.state.autoRefresh.value, false);
+  await ui.actions.selectEvent({ event_id: "event-1", name: "合成活动", checkin_status: "open" });
+  assert.equal(ui.state.autoRefresh.value, false);
+  ui.state.autoRefresh.value = true;
+  await ui.actions.selectEvent({ event_id: "event-2", name: "另一场合成活动", checkin_status: "open" });
+  assert.equal(ui.state.autoRefresh.value, false);
+  assert.ok(ui.calls.some(call => call.operation === "event_detail" && call.payload.event_id === "event-2"));
+});
 
 test("onsite activity headings show the unified meeting title while sessions remain distinct", () => {
   const h = harness();
