@@ -67,7 +67,7 @@ const detailLoading = ref(false);
 const refreshedAt = ref("");
 const personFilter = ref("all");
 const personKeyword = ref("");
-const autoRefresh = ref(true);
+const autoRefresh = ref(false);
 const konpaReviews = ref<Record<string, any>>({});
 const konpaSummary = ref<EngineResult | null>(null);
 const konpaLoadError = ref("");
@@ -361,7 +361,7 @@ async function loadEvents(reset = false) {
 async function selectEvent(item: any) {
   selected.value = item;
   refreshClock.value = Date.now();
-  autoRefresh.value = !eventEnded.value;
+  autoRefresh.value = false;
   workspaceVisible.value = true;
   personFilter.value = "all";
   personKeyword.value = "";
