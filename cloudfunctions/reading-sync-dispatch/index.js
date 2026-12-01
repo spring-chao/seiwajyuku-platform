@@ -3,7 +3,12 @@ const {createHash,createHmac,timingSafeEqual}=require('node:crypto');
 const API='https://seiwajyuku-platform-api-287369-8-1453587887.sh.run.tcloudbase.com';
 const FUNCTION='readingSyncDispatch';
 const NAMESPACE='shengheshu-d2g2zyyl99f6c6fc2';
-const TIMERS=new Set(['readingSyncWeekly','readingSyncMonthly','readingSyncClockProbe','readingSyncRecovery','readingSyncAudit']);
+const TIMERS=new Set(['readingSyncWeekly','readingSyncMonthly','readingSyncClockProbe','readingSyncRecovery','readingSyncAudit','readingSyncManualQueue']);
+const SAFE_WORKER_ERRORS = new Set([
+ 'AMBIGUOUS_MEETING','UNAPPROVED_MEETING','QUERY_RANGE_UNCONFIRMED','QUERY_RANGE_CHANGED',
+ 'EXPORT_TASK_ASSOCIATION_UNCERTAIN','DOWNLOAD_TIMEOUT','INVALID_WORKBOOK','SOURCE_CHANGED',
+ 'REQUEST_BUDGET','WORKER_BUSY','COLLECTION_NOT_VERIFIED'
+]);
 const RETRYABLE=new Set(['FAILED','POSTING_PENDING','SOURCE_SAVED_POSTING_NOT_CREATED']);
 const sha=v=>createHash('sha256').update(v).digest('hex');
 const mac=(k,v)=>createHmac('sha256',k).update(v).digest();
@@ -46,7 +51,13 @@ function signed(url,payload,key,now=Math.floor(Date.now()/1000)){
 async function call(url,payload,key){
  const request=signed(url,payload,key);
  const response=await fetch(url,{method:'POST',...request,redirect:'error',signal:AbortSignal.timeout(55000)});
- if(!response.ok)throw Error('UPSTREAM_NOT_VERIFIED');
+ if(!response.ok){
+  if(url.endsWith('/collect')){
+   const failure=await response.json().catch(()=>null);
+   if(SAFE_WORKER_ERRORS.has(failure?.error))throw Error(failure.error);
+  }
+  throw Error('UPSTREAM_NOT_VERIFIED');
+ }
  const result=await response.json();
  if(result.success!==true||!result.data)throw Error('UPSTREAM_NOT_VERIFIED');
  return result.data;
@@ -71,17 +82,77 @@ function workerUrl(raw){
  return url.origin+'/collect';
 }
 
+async function syncTask(selected, progress, env, request) {
+ const api=(route,extra)=>request(API+'/api/v1/internal/reading-sync/'+route,{...selected,...extra},env.READING_SYNC_SIGNING_KEY);
+ let result;
+ if(progress.importId){
+  result=await api('status',{import_id:progress.importId});
+ } else {
+  if(progress.digest){
+   const previous=await api('lookup',{file_sha256:progress.digest});
+   if(previous.import_id)result=previous;
+  }
+  if(!result){
+   const collected=await request(workerUrl(env.READING_WORKER_URL),selected,env.READING_WORKER_SIGNING_KEY);
+   if(Object.entries(selected).some(([key,value])=>collected[key]!==value)||!collected.workbook_base64)throw Error('SOURCE_CHANGED');
+   if(!/^[a-f0-9]{64}$/.test(collected.file_sha256||''))throw Error('WORKBOOK_DIGEST_MISSING');
+   progress.digest=collected.file_sha256;
+   result=await api('imports',{workbook_base64:collected.workbook_base64,expected_rows:collected.expected_rows});
+  }
+ }
+ progress.importId=result.import_id||progress.importId;
+ if(result.status==='SOURCE_SAVED_POSTING_NOT_CREATED')result=await api('resume',{import_id:result.import_id});
+ return result;
+}
+
+async function runQueue(env,request){
+ const api=(route,body)=>request(API+'/api/v1/internal/reading-sync/'+route,body,env.READING_SYNC_SIGNING_KEY);
+ const task=await api('queue-claim',{});
+ if(!task.job_id)return {status:'IDLE'};
+ const {class_id,source_meeting_id,start,end,job_id,lease}=task;
+ const progress={importId:task.import_id,digest:task.file_sha256};
+ let result;
+ try{
+  result=await syncTask({class_id,source_meeting_id,start,end},progress,env,request);
+ }catch(error){
+  result={status:'RETRY',error_code:SAFE_WORKER_ERRORS.has(error.message)?error.message:'SOURCE_OR_POSTING_NOT_VERIFIED'};
+ }
+ const fields=['status','saved_rows','unmatched_rows','posted_entries','posted_points','posting_completed','source_only','empty_report','error_code'];
+ const snapshot=Object.fromEntries(fields.filter(key=>result[key]!==undefined).map(key=>[key,result[key]]));
+ const receipt=await api('queue-finish',{class_id,start,end,job_id,lease,
+  result:{...snapshot,import_id:progress.importId||null,file_sha256:progress.digest||null}});
+ if(!receipt.accepted)return {status:'LEASE_CHANGED'};
+ return {class_id,start,end,...receipt};
+}
+
+function earlierIntervals(periods, runDate) {
+ const unique=new Map();
+ for(let days=1;days<=35;days++){
+  const day=new Date(Date.parse(runDate+'T00:00:00Z')-days*86400000);
+  if(day.getUTCDate()!==1&&day.getUTCDay()!==1)continue;
+  const date=day.toISOString().slice(0,10);
+  for(const interval of periods(day.getUTCDate()===1?'monthly':'weekly',date)){
+   unique.set(interval.start+':'+interval.end,interval);
+  }
+ }
+ return [...unique.values()];
+}
+
 async function run(event,{env=process.env,request=call,dispatch=enqueue,today,periodModule}={}){
  if(!['Timer','ReadingSyncContinuation','ReadingSyncManual'].includes(event.Type))throw Error('INVALID_EVENT');
  const {periods,shanghaiToday}=periodModule||await import('./periods.mjs');
  const runDate=event.runDate||today||shanghaiToday();
  const recoverySweep=event.TriggerName==='readingSyncRecovery';
  const auditSweep=event.TriggerName==='readingSyncAudit';
+ if(event.TriggerName==='readingSyncManualQueue')return runQueue(env,request);
+ const historical=recoverySweep ? await request(API+'/api/v1/internal/reading-sync/queue-recovery',
+  {intervals:earlierIntervals(periods,runDate)},env.READING_SYNC_SIGNING_KEY).catch(()=>({queued:0,failed:true})) : null;
  const scheduledKind=event.TriggerName==='readingSyncMonthly'?'monthly':event.TriggerName==='readingSyncWeekly'?'weekly':null;
  const kind=event.kind||scheduledKind||((recoverySweep||auditSweep)?(
   runDate.endsWith('-01')?'monthly':new Date(runDate+'T00:00:00Z').getUTCDay()===1?'weekly':null
  ):null);
- if((recoverySweep||auditSweep)&&!kind)return{skipped:true,reason:'NO_SCHEDULED_SYNC_TODAY'};
+ if((recoverySweep||auditSweep)&&!kind)return{skipped:true,reason:'NO_SCHEDULED_SYNC_TODAY',
+  historical_queued:historical?.queued??0,historical_check_failed:historical?.failed??false};
  const intervals=periods(kind,runDate);
  if(!intervals.length)return{skipped:true,reason:'MONTHLY_OWNS_THIS_DATE'};
  const index=event.index??0,attempt=event.attempt??0,polls=event.polls??0;
@@ -105,43 +176,30 @@ async function run(event,{env=process.env,request=call,dispatch=enqueue,today,pe
     recovery_indices:recoveryIndices,receipt_recovery:true},env);
   }
   return {status:counts.success===tasks.length?'SUCCESS':recoverySweep&&recoveryIndices.length?'RECOVERY_QUEUED':'INCOMPLETE',
-   kind,runDate,intervals,total:tasks.length,...counts};
+    kind,runDate,intervals,total:tasks.length,...counts,
+    ...(recoverySweep?{historical_queued:historical.queued,historical_check_failed:historical.failed??false}:{})};
  }
- const recovery=event.recovery_indices;
- if(recovery!==undefined&&(!Array.isArray(recovery)||!recovery.length||recovery.length>44||recovery.some((n,i)=>!Number.isInteger(n)||n<0||n>=tasks.length||(i>0&&n<=recovery[i-1]))||!recovery.includes(index)))throw Error('INVALID_RECOVERY_SCOPE');
- if(event.receipt_recovery===true&&!recovery)throw Error('INVALID_RECOVERY_SCOPE');
- const continuation={Type:'ReadingSyncContinuation',kind,runDate,...(recovery?{recovery_indices:recovery}:{}),
+ const recoveryIndices=event.recovery_indices;
+ if(recoveryIndices!==undefined&&(!Array.isArray(recoveryIndices)||!recoveryIndices.length||recoveryIndices.length>44||recoveryIndices.some((n,i)=>!Number.isInteger(n)||n<0||n>=tasks.length||(i>0&&n<=recoveryIndices[i-1]))||!recoveryIndices.includes(index)))throw Error('INVALID_RECOVERY_SCOPE');
+ if(event.receipt_recovery===true&&!recoveryIndices)throw Error('INVALID_RECOVERY_SCOPE');
+ const continuation={Type:'ReadingSyncContinuation',kind,runDate,...(recoveryIndices?{recovery_indices:recoveryIndices}:{}),
   ...(event.receipt_recovery===true?{receipt_recovery:true}:{})};
  const task=tasks[index];
- const next=async()=>{const selected=recovery?recovery.find(n=>n>index):index+1;if(selected!==undefined&&selected<tasks.length)await dispatch({...continuation,index:selected},env);};
+ const next=async()=>{const selected=recoveryIndices?recoveryIndices.find(n=>n>index):index+1;if(selected!==undefined&&selected<tasks.length)await dispatch({...continuation,index:selected},env);};
  if(task.skip||(event.receipt_recovery===true&&task.previous&&!RETRYABLE.has(task.previous.status))){
   await next();return{class_id:task.class_id,start:task.start,end:task.end,status:task.skip?'SKIPPED_VERIFIED_SUCCESS':'SKIPPED_MANUAL_REVIEW'};
  }
  const selected={class_id:task.class_id,source_meeting_id:task.source_meeting_id,start:task.start,end:task.end};
  const importId=event.import_id||(event.receipt_recovery===true?task.previous?.import_id:null);
- let result,digest=event.file_sha256;
+ let result;
+ const progress={importId,digest:event.file_sha256};
  try{
-  if(importId){
-   result=await request(API+'/api/v1/internal/reading-sync/status',{...selected,import_id:importId},env.READING_SYNC_SIGNING_KEY);
-  }else{
-   if(digest){
-    result=await request(API+'/api/v1/internal/reading-sync/lookup',{...selected,file_sha256:digest},env.READING_SYNC_SIGNING_KEY);
-    if(!result.import_id)result=null;
-   }
-   if(!result){
-   const collected=await request(workerUrl(env.READING_WORKER_URL),selected,env.READING_WORKER_SIGNING_KEY);
-   if(collected.class_id!==selected.class_id||collected.source_meeting_id!==selected.source_meeting_id||collected.start!==selected.start||collected.end!==selected.end||!collected.workbook_base64)throw Error('COLLECTED_SOURCE_CHANGED');
-   digest=collected.file_sha256;
-   if(!/^[a-f0-9]{64}$/.test(digest||''))throw Error('WORKBOOK_DIGEST_MISSING');
-   result=await request(API+'/api/v1/internal/reading-sync/imports',{...selected,workbook_base64:collected.workbook_base64},env.READING_SYNC_SIGNING_KEY);
-   }
-  }
-  if(result.status==='SOURCE_SAVED_POSTING_NOT_CREATED')result=await request(API+'/api/v1/internal/reading-sync/resume',{...selected,import_id:result.import_id},env.READING_SYNC_SIGNING_KEY);
+  result=await syncTask(selected,progress,env,request);
  }catch{
-  if(attempt<2){await dispatch({...continuation,index,attempt:attempt+1,import_id:importId,file_sha256:digest,polls},env);return{...selected,status:'RETRY_PENDING'};}
+  if(attempt<2){await dispatch({...continuation,index,attempt:attempt+1,import_id:progress.importId,file_sha256:progress.digest,polls},env);return{...selected,status:'RETRY_PENDING'};}
   // Preserve an existing source receipt so a transient status failure cannot
   // turn a posting recovery into another collection.
-  if(!importId)await request(API+'/api/v1/internal/reading-sync/outcome',{...selected,error_code:'SOURCE_OR_POSTING_NOT_VERIFIED'},env.READING_SYNC_SIGNING_KEY);
+  if(!progress.importId)await request(API+'/api/v1/internal/reading-sync/outcome',{...selected,error_code:'SOURCE_OR_POSTING_NOT_VERIFIED'},env.READING_SYNC_SIGNING_KEY);
   await next();return{...selected,status:'FAILED',error_code:'SOURCE_OR_POSTING_NOT_VERIFIED'};
  }
  if(!result.posting_completed&&!result.source_only&&result.status!=='NEEDS_REVIEW'
@@ -162,7 +220,7 @@ exports.main=async event=>{try{
  }
  const report=await run(verified);
  if(verified.TriggerName==='readingSyncRecovery'||verified.TriggerName==='readingSyncAudit'){
-  const log=report.status==='INCOMPLETE'?console.warn:console.info;
+  const log=report.status==='INCOMPLETE'||report.historical_check_failed?console.warn:console.info;
   log(JSON.stringify({event:'READING_SYNC_SCHEDULED_CHECK',trigger:verified.TriggerName,...report}));
  }
  return report;

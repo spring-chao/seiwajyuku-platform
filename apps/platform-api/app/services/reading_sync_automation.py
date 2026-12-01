@@ -154,10 +154,12 @@ def audit(actor, class_id, start, end, report):
                     after={**report, 'period_start':start,'period_end':end,'caller':'reading-sync-worker'})
 
 
-def ingest(content, class_id, source_meeting_id, start, end):
+def ingest(content, class_id, source_meeting_id, start, end, expected_rows=None):
     actor = scope(class_id, source_meeting_id)
     count = validate_workbook(content, start, end)
     if count==0:
+        if expected_rows:
+            raise SyncError('SYNC_EMPTY_EXPORT_FOR_NONEMPTY_STATISTICS')
         report={'status':'SUCCESS','export_rows':0,'saved_rows':0,'unmatched_rows':0,
                 'posting_completed':True,'source_only':True,'empty_report':True,
                 'file_sha256':hashlib.sha256(content).hexdigest()}

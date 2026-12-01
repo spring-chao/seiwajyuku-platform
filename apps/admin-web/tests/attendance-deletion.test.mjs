@@ -13,7 +13,7 @@ function harness(confirm) {
     module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022
   }}).outputText.replace(/^import [\s\S]*?;\r?\n/gm, "").replace(/export \{\};?/, "");
   const calls = [], messages = [];
-  const context = vm.createContext({ computed, reactive, ref, watch, dayjs, defineOptions() {}, onMounted() {},
+  const context = vm.createContext({ computed, reactive, ref, watch, dayjs, defineOptions() {}, defineProps: () => ({}), onMounted() {},
     useUserStoreHook: () => ({permissions:["attendance:manage", "attendance:view"]}),
     ElMessageBox: { confirm }, ElMessage: { success: text => messages.push(text) },
     deleteAttendanceEventGroup: async (...args) => calls.push(args),

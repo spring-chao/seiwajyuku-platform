@@ -12,6 +12,8 @@ import {
   sourceExport,
   readingWeeklyRoster,
   readingWeeklyExport,
+  readingWeeklySyncStatus,
+  requestReadingWeeklySync,
   classMeetingEvaluationExport,
   monthlyCoreOptions,
   monthlyCoreExport,
@@ -20,6 +22,7 @@ import {
   type MonthlyCoreStatus,
   type ReadingWeeklyMember,
   type ReadingWeeklyPause,
+  type ReadingSyncStatus,
   sourcePreview,
   sourceRegister,
   sourceFindSaved,
@@ -172,9 +175,58 @@ const refreshMonthlyCore = () => perform(async () => {
 }, true);
 const weeklyMembers = ref<ReadingWeeklyMember[]>([]);
 const weeklyPauses = ref<ReadingWeeklyPause[]>([]);
+const syncReceipt = ref<ReadingSyncStatus>();
+const syncNotice = ref("");
+const canSyncReading = computed(() => canManage.value && [
+  "plans:credit_activity_fact_manage", "plans:credit_settlement_post"
+].every(permission => permissions.value.includes(permission)));
+const syncActive = computed(() => ["QUEUED", "RUNNING"].includes(syncReceipt.value?.status || ""));
+const syncLabels = {
+  MISSING: "该日期范围暂无同步回执",
+  QUEUED: "已排队，后台将在下一轮处理",
+  RUNNING: "正在从学习平台官网同步",
+  SUCCESS: "已完成同步，可导出最新数据",
+  PARTIAL_PENDING_IDENTITY: "已保存可匹配的记录，部分来源仍待核对",
+  POSTING_PENDING: "来源已保存，学分正在入账",
+  SOURCE_SAVED_POSTING_NOT_CREATED: "来源已保存，学分待入账",
+  NEEDS_REVIEW: "同步或入账仍需核对，请查看学分来源记录",
+  FAILED: "同步未完成，可重新同步"
+};
+let syncVersion = 0;
+let syncTimer: ReturnType<typeof setTimeout> | undefined;
+const stopSyncPolling = () => {
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = undefined;
+};
+const readSyncStatus = async (version: number) => {
+  if (!canSyncReading.value || version !== syncVersion) return;
+  try {
+    checkWeeklySelection();
+  } catch {
+    return;
+  }
+  const wasActive = syncActive.value;
+  try {
+    const { data } = await readingWeeklySyncStatus({ ...weeklyForm });
+    if (version !== syncVersion) return;
+    syncReceipt.value = data;
+    syncNotice.value = "";
+  } catch {
+    if (version !== syncVersion) return;
+    syncNotice.value = "同步状态暂不可用";
+  }
+  if (syncActive.value || (wasActive && syncNotice.value))
+    syncTimer = setTimeout(() => void readSyncStatus(version), 12000);
+};
+onBeforeUnmount(() => { syncVersion++; stopSyncPolling(); });
 watch(() => [weeklyForm.class_id, weeklyForm.occurred_from, weeklyForm.occurred_to], () => {
   weeklyMembers.value = [];
   weeklyPauses.value = [];
+  syncVersion++;
+  stopSyncPolling();
+  syncReceipt.value = undefined;
+  syncNotice.value = "";
+  void readSyncStatus(syncVersion);
 });
 const checkWeeklySelection = () => {
   if (!weeklyForm.class_id || !weeklyForm.occurred_from || !weeklyForm.occurred_to)
@@ -193,6 +245,16 @@ const loadWeeklyRoster = () => perform(async () => {
   if (!weeklyMembers.value.length) throw new Error("所选区间没有有效班级名册");
   weeklyPauses.value.push({ member_id: undefined, occurred_from: weeklyForm.occurred_from, occurred_to: weeklyForm.occurred_to, reason: "TEMPORARY" });
 });
+const syncWeeklyReading = () => perform(async () => {
+  checkWeeklySelection();
+  const version = ++syncVersion;
+  stopSyncPolling();
+  const { data } = await requestReadingWeeklySync({ ...weeklyForm });
+  if (version !== syncVersion) return;
+  syncReceipt.value = data;
+  syncNotice.value = "";
+  void readSyncStatus(version);
+}, true);
 const exportWeeklyReading = () => perform(async () => {
   checkWeeklySelection();
   if (weeklyPauses.value.some(p => !p.member_id || !p.occurred_from || !p.occurred_to))
@@ -660,8 +722,15 @@ onMounted(() => perform(reload));
           <span>至</span><el-date-picker v-model="weeklyForm.occurred_to" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" />
         </el-form-item>
         <el-button :disabled="busy" @click="loadWeeklyRoster">添加本次统计临时暂停</el-button>
+        <el-button v-if="canSyncReading" :disabled="busy || syncActive" @click="syncWeeklyReading">同步更新</el-button>
         <el-button type="primary" :loading="busy" @click="exportWeeklyReading">导出每周读书打卡 Excel</el-button>
       </el-form>
+      <p v-if="canSyncReading && (syncReceipt || syncNotice)" aria-live="polite">
+        {{ syncNotice || (syncReceipt?.empty_report ? "已同步，学习平台官网在该区间无记录" : syncLabels[syncReceipt?.status || "MISSING"]) }}
+        <template v-if="syncReceipt?.saved_rows !== undefined && !syncReceipt.empty_report">。已保存 {{ syncReceipt.saved_rows }} 条</template>
+        <template v-if="syncReceipt?.posting_completed && syncReceipt.posted_entries !== undefined">，已入账 {{ syncReceipt.posted_entries }} 条</template>
+        <template v-if="syncReceipt?.unmatched_rows">，{{ syncReceipt.unmatched_rows }} 条待核对</template>
+      </p>
       <p v-if="weeklyPauses.length">临时暂停用于参加课程等特殊情况，只影响本次统计的应打卡天数。可指定部分日期，不改变档案、原始记录和学分；无需填写病情等私人信息。</p>
       <el-form v-for="(pause, index) in weeklyPauses" :key="index" inline>
         <el-form-item label="临时暂停学员"><el-select v-model="pause.member_id" filterable placeholder="选择学员">

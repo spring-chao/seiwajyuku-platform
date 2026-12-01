@@ -416,6 +416,8 @@ function harness(api = async () => ({ ok: true }), xlsx = XLSXModule, dialogs = 
     watch,
     dayjs,
     defineOptions() {},
+    defineProps: () => ({ active: true }),
+    defineEmits: () => () => {},
     onMounted() {},
     onUnmounted() {},
     hasPerms: () => true,

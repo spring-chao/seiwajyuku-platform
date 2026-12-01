@@ -1170,6 +1170,7 @@ export type AttendanceEventGroup = {
 
 export type AttendanceActivityRow = AttendanceEventGroup & {
   external_group_id?: string;
+  external_session_id?: string | null;
   session_id: number;
   session_code: string;
   session_name?: string | null;
@@ -2357,7 +2358,7 @@ export const getAttendanceEventGroups = (month?: string) =>
     { params: month ? { month } : undefined }
   );
 
-export const getAttendanceActivityRows = (filters?: string | { date_from?: string; date_to?: string }) =>
+export const getAttendanceActivityRows = (filters?: string | { date_from?: string; date_to?: string; external_group_id?: string }) =>
   http.request<{ success: boolean; data: AttendanceActivityRow[] }>(
     "get",
     "/api/v1/attendance/activity-sessions",

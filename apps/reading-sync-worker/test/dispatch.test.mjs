@@ -96,15 +96,38 @@ test('scheduled recovery queues only failed, missing and unfinished source inter
   [4,{status:'NEEDS_REVIEW'}],[5,{status:'POSTING_PENDING',import_id:5}]]){
   stored[i]={...tasks[i],previous};
  }
- const deps={env,periodModule,today:'2026-11-09',request:async url=>{assert.ok(url.endsWith('/plan'));return stored;},
+ const deps={env,periodModule,today:'2026-11-09',request:async url=>{
+  if(url.endsWith('/queue-recovery'))return {queued:1};
+  assert.ok(url.endsWith('/plan'));return stored;},
   dispatch:async event=>sent.push(event)};
  const report=await dispatcher.run({Type:'Timer',TriggerName:'readingSyncRecovery'},deps);
  assert.deepEqual([report.status,report.success,report.partial,report.review,report.retryable],['RECOVERY_QUEUED',17,1,1,3]);
  assert.deepEqual(sent[0].recovery_indices,[0,2,5]);
  const audit=await dispatcher.run({Type:'Timer',TriggerName:'readingSyncAudit'},deps);
  assert.equal(audit.status,'INCOMPLETE');assert.equal(sent.length,1);
- const offDay=await dispatcher.run({Type:'Timer',TriggerName:'readingSyncRecovery'},{...deps,today:'2026-11-10',request:()=>assert.fail('no plan')});
- assert.equal(offDay.skipped,true);
+ const offDay=await dispatcher.run({Type:'Timer',TriggerName:'readingSyncRecovery'},{...deps,today:'2026-11-10',
+  request:async url=>{assert.ok(url.endsWith('/queue-recovery'));return {queued:1};}});
+ assert.equal(offDay.skipped,true);assert.equal(offDay.historical_queued,1);
+});
+
+test('manual queue reuses a saved import and completes only its leased interval',async()=>{
+ const selected={class_id:'class-a',source_meeting_id:'meeting-a',start:'2026-11-09',end:'2026-11-15'};
+ const results=[];
+ const request=async(url,payload)=>{
+  if(url.endsWith('/queue-claim'))return {...selected,job_id:'queue-id',lease:'lease-id',import_id:19};
+  if(url.endsWith('/status')){
+   assert.deepEqual(payload,{...selected,import_id:19});
+   return {status:'PARTIAL_PENDING_IDENTITY',posting_completed:true,unmatched_rows:2,posted_entries:12};
+  }
+  assert.ok(url.endsWith('/queue-finish'));
+  results.push(payload);
+  return {accepted:true,status:payload.result.status};
+ };
+ const reply=await dispatcher.run({Type:'Timer',TriggerName:'readingSyncManualQueue'},{env,periodModule,request});
+ assert.equal(reply.status,'PARTIAL_PENDING_IDENTITY');
+ assert.deepEqual(results,[{class_id:'class-a',start:selected.start,end:selected.end,job_id:'queue-id',lease:'lease-id',
+  result:{status:'PARTIAL_PENDING_IDENTITY',posting_completed:true,unmatched_rows:2,posted_entries:12,
+   import_id:19,file_sha256:null}}]);
 });
 test('recovery reuses saved imports and preserves receipts when status polling fails',async()=>{
  const sent=[];
