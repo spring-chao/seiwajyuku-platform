@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from app.services import reading_sync_automation as service
+from app.services import reading_sync_queue as queue
 
 router=APIRouter(prefix='/api/v1/internal/reading-sync',tags=['internal-reading-sync'])
 
@@ -61,6 +62,7 @@ class Source(BaseModel):
 
 class Import(Source):
     workbook_base64:str=Field(min_length=1,max_length=7_000_000)
+    expected_rows: int | None = Field(default=None, ge=0)
 
 
 class Status(Source):
@@ -73,6 +75,35 @@ class Lookup(Source):
 
 class Outcome(Source):
     error_code:str=Field(pattern=r'^[A-Z_]{1,64}$')
+
+
+class EmptyRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class QueueResult(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    status: str = Field(pattern=r'^(SUCCESS|PARTIAL_PENDING_IDENTITY|NEEDS_REVIEW|POSTING_PENDING|SOURCE_SAVED_POSTING_NOT_CREATED|RETRY)$')
+    import_id: int | None = Field(default=None, gt=0)
+    file_sha256: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    saved_rows: int | None = Field(default=None, ge=0)
+    unmatched_rows: int | None = Field(default=None, ge=0)
+    posted_entries: int | None = Field(default=None, ge=0)
+    posted_points: str | None = Field(default=None, pattern=r'^-?\d+(\.\d+)?$', max_length=32)
+    posting_completed: bool | None = None
+    source_only: bool | None = None
+    empty_report: bool | None = None
+    error_code: str | None = Field(default=None, pattern=r'^[A-Z_]{1,64}$')
+
+
+class QueueFinish(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    class_id: str = Field(min_length=1, max_length=128)
+    start: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
+    end: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
+    job_id: str = Field(pattern=r'^[a-f0-9]{32}$')
+    lease: str = Field(pattern=r'^[a-f0-9]{32}$')
+    result: QueueResult
 
 
 def extra_operation(path,model,operation):
@@ -92,6 +123,8 @@ def extra_operation(path,model,operation):
 extra_operation('/lookup',Lookup,lambda class_id,source_meeting_id,start,end,file_sha256:service.lookup(class_id,source_meeting_id,start,end,file_sha256))
 extra_operation('/resume',Status,service.resume)
 extra_operation('/outcome',Outcome,service.outcome)
+extra_operation('/queue-claim',EmptyRequest,lambda: queue.claim() or {})
+extra_operation('/queue-finish',QueueFinish,queue.finish)
 
 
 class Interval(BaseModel):
@@ -103,6 +136,14 @@ class Interval(BaseModel):
 class Plan(BaseModel):
     model_config=ConfigDict(extra='forbid')
     intervals:list[Interval]=Field(min_length=1,max_length=2)
+
+
+class RecoverySweep(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    intervals: list[Interval] = Field(max_length=16)
+
+
+extra_operation('/queue-recovery', RecoverySweep, queue.enqueue_recovery)
 
 
 @router.post('/plan')
@@ -131,7 +172,8 @@ async def ingest(request:Request):
     except (ValueError,TypeError):
         raise HTTPException(400,'原表编码无效') from None
     try:
-        data=await run_in_threadpool(service.ingest,content,payload.class_id,payload.source_meeting_id,payload.start,payload.end)
+        data=await run_in_threadpool(service.ingest,content,payload.class_id,payload.source_meeting_id,
+                                     payload.start,payload.end,payload.expected_rows)
     except PermissionError:
         raise HTTPException(403,'同步来源超出授权范围') from None
     except Exception:

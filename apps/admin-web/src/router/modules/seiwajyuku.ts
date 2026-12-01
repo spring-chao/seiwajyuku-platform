@@ -111,22 +111,21 @@ export default [
       {
         path: "/operations/checkin-management",
         name: "CheckinManagement",
-        component: () => import("@/views/seiwajyuku/checkin-management.vue"),
+        redirect: "/operations/activities",
         meta: {
-          title: "签到现场管理",
-          icon: "ep/checked",
-          auths: ["attendance:view"]
+          title: "活动与签到",
+          showLink: false
         }
       },
       {
         path: "/operations/activities",
         name: "ActivityAdmin",
-        component: () => import("@/views/seiwajyuku/activities.vue"),
+        component: () => import("@/views/seiwajyuku/attendance-workbench.vue"),
         meta: {
           title: "活动与签到",
           icon: "ep/calendar",
           showParent: true,
-          auths: ["members:read"]
+          auths: ["members:read", "attendance:view"]
         }
       },
       {

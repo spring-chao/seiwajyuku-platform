@@ -95,6 +95,20 @@ type Result<T> = { success: boolean; data: T };
 const base = "/api/v1/learning-credits/excel";
 export type ReadingWeeklyMember = { id: number; name: string; member_code: string; group_name: string };
 export type ReadingWeeklyPause = { member_id?: number; occurred_from: string; occurred_to: string; reason: "COURSE" | "TEMPORARY" };
+export type ReadingWeeklySelection = { class_id: string; occurred_from: string; occurred_to: string };
+export type ReadingSyncStatus = {
+  status: "MISSING" | "QUEUED" | "RUNNING" | "SUCCESS" | "PARTIAL_PENDING_IDENTITY" |
+    "POSTING_PENDING" | "SOURCE_SAVED_POSTING_NOT_CREATED" | "NEEDS_REVIEW" | "FAILED";
+  saved_rows?: number;
+  unmatched_rows?: number;
+  posted_entries?: number;
+  posting_completed?: boolean;
+  empty_report?: boolean;
+};
+export const readingWeeklySyncStatus = (params: ReadingWeeklySelection) =>
+  http.request<Result<ReadingSyncStatus>>("get", base + "/reading-weekly-sync", { params });
+export const requestReadingWeeklySync = (data: ReadingWeeklySelection) =>
+  http.request<Result<ReadingSyncStatus>>("post", base + "/reading-weekly-sync", { data });
 export const readingWeeklyRoster = (class_id: string, occurred_from: string, occurred_to: string) =>
   http.request<Result<{ members: ReadingWeeklyMember[] }>>("get", base + "/reading-weekly-roster", {
     params: { class_id, occurred_from, occurred_to }, timeout: 60000

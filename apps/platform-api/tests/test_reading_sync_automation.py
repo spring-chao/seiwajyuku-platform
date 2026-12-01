@@ -4,7 +4,7 @@ import hmac
 import io
 import json
 import time
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 from fastapi import FastAPI
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from app.api.reading_sync_automation import router
 from app.services import reading_sync_automation as sync
+from app.services import reading_sync_queue as queue
 from app.services import credit_source_imports as sources
 from app.services import credit_posting_jobs as jobs
 from app.db import transaction, execute, fetch_one
@@ -54,6 +55,70 @@ def test_machine_subject_never_defaults_to_administrator(monkeypatch):
     monkeypatch.delenv('READING_SYNC_ACTOR_ID',raising=False)
     monkeypatch.delenv('READING_SYNC_ACTOR_USERNAME',raising=False)
     with pytest.raises(sync.SyncError,match='ACTOR_NOT_CONFIGURED'):sync.configured_actor()
+
+
+def test_manual_queue_coalesces_requests_and_waits_for_verified_posting(source_fixture, monkeypatch):
+    f = source_fixture
+    configure(monkeypatch, f)
+    monkeypatch.setenv('READING_SYNC_ENABLED', 'true')
+    selection = (f['class_id'], '2026-10-05', '2026-10-09')
+    assert queue.request(f['actor'], *selection)['status'] == 'QUEUED'
+    first = queue.claim()
+    assert first['class_id'] == f['class_id']
+    assert queue.request(f['actor'], *selection)['status'] == 'RUNNING'
+    assert queue.claim() is None
+    assert queue.finish(*selection, first['job_id'], 'invalid', {'status':'RETRY'}) == {'accepted':False}
+
+    imported = sync.ingest(raw_report(f['name'], extra=True), selection[0], 'synthetic-meeting', *selection[1:])
+    result = {key: imported[key] for key in ('status','posting_completed','import_id','saved_rows','unmatched_rows')}
+    assert queue.finish(*selection, first['job_id'], first['lease'], result)['status'] == 'QUEUED'
+    second = queue.claim()
+    assert second['job_id'] == first['job_id'] and second['import_id'] == imported['import_id']
+    source = sources.get_import(imported['import_id'], f['actor'])
+    jobs.run_job(source['posting_job']['id'], source['settlement_fingerprint'])
+    result['posting_completed'] = True
+    assert queue.finish(*selection, second['job_id'], second['lease'], result)['status'] == 'PARTIAL_PENDING_IDENTITY'
+    assert queue.status(f['actor'], *selection)['unmatched_rows'] == 1
+
+
+def test_manual_queue_rechecks_operator_scope_and_dates(source_fixture, monkeypatch):
+    f = source_fixture
+    configure(monkeypatch, f)
+    monkeypatch.setenv('READING_SYNC_ENABLED', 'true')
+    with pytest.raises(ValueError):
+        queue.request(f['actor'],f['class_id'],'2026-10-01','2026-10-30')
+    selection = (f['class_id'], '2026-10-05', '2026-10-09')
+    queue.request(f['actor'], *selection)
+    monkeypatch.setattr(sources, '_has_scope', lambda *args: False)
+    with pytest.raises(PermissionError):
+        queue.request(f['actor'], *selection)
+    assert queue.claim() is None
+    with transaction() as c:
+        item = queue._latest(c, queue.ACTION, *selection)
+        assert item['status'] == 'NEEDS_REVIEW' and item['error_code'] == 'REQUESTER_SCOPE_CHANGED'
+
+
+def test_recovery_finds_missing_and_failed_receipts_without_reopening_review(source_fixture, monkeypatch):
+    f = source_fixture
+    configure(monkeypatch, f)
+    monkeypatch.setenv('READING_SYNC_ENABLED', 'true')
+    operator, mapping = sync.configuration()
+    monkeypatch.setattr(sync, 'configuration', lambda: (operator, {f['class_id']: mapping[f['class_id']]}))
+
+    class FixedDate(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 27, 7, tzinfo=tz)
+
+    monkeypatch.setattr(queue, 'datetime', FixedDate)
+    selections = [('2026-10-05','2026-10-11'), ('2026-10-12','2026-10-18'), ('2026-10-19','2026-10-25')]
+    sync.outcome(f['class_id'], 'synthetic-meeting', *selections[1], 'SOURCE_OR_POSTING_NOT_VERIFIED')
+    sync.audit(operator, f['class_id'], *selections[2], {'status':'PARTIAL_PENDING_IDENTITY'})
+    intervals = [{'start': start, 'end': end} for start, end in selections]
+    assert queue.enqueue_recovery(intervals) == {'queued': 2}
+    assert queue.enqueue_recovery(intervals) == {'queued': 0}
+    assert queue.status(operator, f['class_id'], *selections[0])['status'] == 'QUEUED'
+    assert queue.status(operator, f['class_id'], *selections[1])['status'] == 'QUEUED'
 
 
 def test_plan_refreshes_live_posting_without_hydrating_all_member_details(source_fixture,monkeypatch):
@@ -125,6 +190,9 @@ def test_original_empty_export_is_audited_without_creating_credit_batches(monkey
     stream=io.BytesIO();wb.save(stream)
     result=sync.ingest(stream.getvalue(),'synthetic','synthetic','2026-10-11','2026-10-11')
     assert result['status']=='SUCCESS' and result['saved_rows']==0 and result['posting_completed']
+    assert len(reports)==1
+    with pytest.raises(sync.SyncError, match='NONEMPTY_STATISTICS'):
+        sync.ingest(stream.getvalue(),'synthetic','synthetic','2026-10-11','2026-10-11',expected_rows=12)
     assert len(reports)==1
 
 

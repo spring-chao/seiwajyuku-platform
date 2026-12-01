@@ -690,6 +690,7 @@ def list_activity_sessions(
     org_unit_id: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    external_group_id: str | None = Query(default=None, min_length=1, max_length=128),
     user: dict = Depends(require_permission("members:read")),
 ) -> dict:
     """List one row per attendance session with session-scoped statistics."""
@@ -744,6 +745,9 @@ def list_activity_sessions(
     if org_unit_id:
         sql += " AND eg.org_unit_id=?"
         params.append(org_unit_id)
+    if external_group_id:
+        sql += " AND eg.source_key='signin' AND eg.external_group_id=?"
+        params.append(external_group_id)
     if date_from:
         sql += " AND eg.event_date>=?"
         params.append(str(date_from))

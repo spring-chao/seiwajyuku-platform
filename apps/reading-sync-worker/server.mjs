@@ -48,7 +48,7 @@ http.createServer(async(req,res)=>{
     const result=await collect(page,{sourceTitle:target.source_title,searchTerm:target.search_term||target.source_title,interval:{start:input.start,end:input.end},directory,report:stage=>{if(['search','open','statistics','export','download'].includes(stage))phase='source_'+stage;}});
     if(result.sourceMeetingId!==target.source_meeting_id)throw Error('SOURCE_CHANGED');
     const raw=await readFile(result.file);
-    return{class_id:target.class_id,source_meeting_id:result.sourceMeetingId,start:input.start,end:input.end,file_sha256:result.fileSha256,workbook_base64:raw.toString('base64')};
+    return{class_id:target.class_id,source_meeting_id:result.sourceMeetingId,start:input.start,end:input.end,file_sha256:result.fileSha256,workbook_base64:raw.toString('base64'),expected_rows:result.expectedRows};
    })(),
    new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('REQUEST_BUDGET')),50000);timer.unref();})
   ]);

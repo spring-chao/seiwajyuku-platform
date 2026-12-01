@@ -15,8 +15,9 @@ function harness(overrides = {}) {
     module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022
   }}).outputText.replace(/^import [\s\S]*?;\r?\n/gm, "").replace(/export \{\};?/, "");
   const calls = [], errors = [];
+  const props = reactive({ review: undefined });
   const context = vm.createContext({ ...labels, ...activities, computed, reactive, ref, watch, dayjs,
-    defineOptions() {}, onMounted() {},
+    defineOptions() {}, defineProps: () => props, onMounted() {},
     useUserStoreHook: () => ({ permissions: [] }),
     hasPerms: () => true,
     ElMessage: { error: text => errors.push(text) },
@@ -26,8 +27,33 @@ function harness(overrides = {}) {
     ...overrides
   });
   vm.runInContext(output + "\nglobalThis.testApi={load,dateRange,rows,loading,filters,visibleRows,openActivityDetail,detail,detailLoading,detailSessionId,visibleDetailSessions,visibleDetailRecords,canMakeup,confirmationLabel,finalizeAttendance};", context);
-  return { ...context.testApi, calls, errors };
+  return { ...context.testApi, calls, errors, props };
 }
+
+test("onsite review opens only the matching group after all its sessions are synced", async () => {
+  const requests = [];
+  const row = {id: 5, source_key: "signin", external_group_id: "g1", external_session_id: "am",
+    activity_type: "CLASS_MEETING", session_id: 6, session_order: 1};
+  let sessions = [row, {...row, id: 8, external_group_id: "g2", external_session_id: "pm"}];
+  const ui = harness({
+    getAttendanceActivityRows: async filters => {
+      requests.push(JSON.parse(JSON.stringify(filters)));
+      return {data: sessions};
+    },
+    ElMessage: { warning() {}, error() {} },
+    getAttendanceEventGroupDetail: async id => ({data: {group: {id}, sessions: []}}),
+    getAttendanceRecords: async () => ({data: []})
+  });
+  const target = {group:"g1", date:"2026-11-23", sessionIds:["am","pm"]};
+  ui.props.review = target;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.detail.value, null);
+  assert.deepEqual(requests[0], {date_from:target.date,date_to:target.date,external_group_id:target.group});
+  sessions = [row, {...row, session_id: 7, external_session_id: "pm", session_order: 2}];
+  ui.props.review = {...target};
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.detail.value.group.id, 5);
+});
 
 test("query sends the inclusive date range, and clearing it queries all dates", async () => {
   const ui = harness();

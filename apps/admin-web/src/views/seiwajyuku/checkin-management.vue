@@ -39,6 +39,8 @@ import {
 } from "@/utils/attendanceManagement.mjs";
 
 defineOptions({ name: "CheckinManagement" });
+const props = defineProps<{ active: boolean }>();
+const emit = defineEmits<{ review: [target: { group: string; date: string; sessionIds: string[] }] }>();
 const permission = (action: string) => hasPerms(`attendance:${action}`);
 const loading = ref(false);
 const busy = ref(false);
@@ -99,6 +101,17 @@ const konpaSession = computed(() => sessions.value.find(
   session => session.session_code === "KONPA" && session.lifecycle_status === "CONFIRMED"
 ));
 const eventEnded = computed(() => attendanceEventEnded(sessions.value, refreshClock.value));
+const canReviewActivity = computed(() =>
+  !!selected.value?.event_group_id && selected.value.activity_type === "class_meeting" &&
+  sessions.value.every(session => session.lifecycle_status === "CONFIRMED") &&
+  eventEnded.value && hasPerms(["members:read", "attendance:adjudicate"])
+);
+function reviewActivity() {
+  if (!canReviewActivity.value || !selected.value?.event_group_id) return;
+  workspaceVisible.value = false;
+  emit("review", { group: selected.value.event_group_id, date: selected.value.event_date,
+    sessionIds: sessions.value.map(session => session.event_id) });
+}
 const isKonpa = computed(() => currentEvent.value?.session_code === "KONPA");
 watch(eventEnded, ended => { if (ended) autoRefresh.value = false; });
 const visiblePeople = computed(() =>
@@ -1153,7 +1166,7 @@ onMounted(async () => {
   timer = setInterval(() => {
     refreshClock.value = Date.now();
     if (
-      autoRefresh.value &&
+      props.active && autoRefresh.value &&
       !eventEnded.value &&
       workspaceVisible.value &&
       activeEventId.value &&
@@ -1172,10 +1185,6 @@ onUnmounted(() => {
 <template>
   <div class="checkin-management">
     <section class="heading">
-      <div>
-        <h1>签到现场管理</h1>
-        <p>创建活动、读取名单并管理每个场次的真实到场。</p>
-      </div>
       <div class="actions">
         <el-button
           v-if="permission('code')"
@@ -1183,9 +1192,7 @@ onUnmounted(() => {
           @click="openCommonCode"
           >通用签到码</el-button
         >
-        <router-link to="/operations/activities"
-          ><el-button>活动统计与学分记录</el-button></router-link
-        ><el-button
+        <el-button
           v-if="permission('create')"
           type="primary"
           :disabled="busy"
@@ -1357,6 +1364,9 @@ onUnmounted(() => {
                   class="muted"
                   >{{ refreshedAt ? `更新于 ${refreshedAt}` : "" }}</span
                 ><el-button :disabled="!!batchProgress" @click="refreshDetail()">刷新</el-button>
+                <el-button v-if="canReviewActivity" type="primary" :disabled="batchDisabled" @click="reviewActivity">
+                  核对全部场次签到
+                </el-button>
               </div>
             </div></template
           >

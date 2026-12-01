@@ -23,7 +23,8 @@ import {
   type AttendanceRecord
 } from "@/api/seiwajyuku";
 
-defineOptions({ name: "ActivityAdmin" });
+defineOptions({ name: "ActivityRecords" });
+const props = defineProps<{ review?: { group: string; date: string; sessionIds: string[] } }>();
 
 const loading = ref(false);
 const deletingGroupId = ref<number | null>(null);
@@ -317,6 +318,30 @@ async function load() {
 
 onMounted(load);
 
+watch(() => props.review, async (target, _previous, onCleanup) => {
+  if (!target) return;
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
+  try {
+    const { data } = await getAttendanceActivityRows({
+      date_from: target.date, date_to: target.date, external_group_id: target.group
+    });
+    if (cancelled) return;
+    const matched = data.filter(row =>
+      row.source_key === "signin" && row.external_group_id === target.group && isClassMeeting(row.activity_type)
+    );
+    const exact = groupActivitySessions(matched);
+    const found = new Set(matched.map(row => row.external_session_id));
+    if (exact.length !== 1 || found.size !== target.sessionIds.length || !target.sessionIds.every(id => found.has(id))) {
+      ElMessage.warning("该班会签到明细尚未同步或不在当前权限范围，请稍后重试");
+      return;
+    }
+    await openActivityDetail(exact[0]);
+  } catch {
+    if (!cancelled) ElMessage.error("读取本场签到明细失败，请重试");
+  }
+}, { immediate: true });
+
 let detailRequest = 0;
 async function openActivityDetail(row: any) {
   const request = ++detailRequest;
@@ -379,11 +404,6 @@ async function downloadDetailRecords() {
         <p>管理视图</p>
         <h1>活动与签到记录</h1>
         <span>查看活动、场次及签到记录。</span>
-      </div>
-      <div class="head-filters">
-        <router-link v-if="hasPerms('attendance:view')" to="/operations/checkin-management">
-          <el-button type="primary">签到现场管理</el-button>
-        </router-link>
       </div>
     </section>
     <el-card shadow="never" class="filter-card">

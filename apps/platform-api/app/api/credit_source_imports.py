@@ -8,6 +8,7 @@ from app.api.credit_opening_balances import _call,_content,SetupPayload
 from app.services import credit_source_imports as service
 from app.services.credit_source_exports import export_credits,export_options
 from app.services import reading_weekly_export
+from app.services import reading_sync_queue
 from app.services import class_meeting_evaluation, monthly_core_export
 from app.services import monthly_core_reports
 
@@ -113,11 +114,26 @@ class ReadingPause(BaseModel):
     occurred_to: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
     reason: str = Field(pattern=r'^(COURSE|TEMPORARY)$')
 
-class ReadingWeeklyPayload(BaseModel):
+class ReadingWeeklySelection(BaseModel):
     class_id: str = Field(min_length=1, max_length=128)
     occurred_from: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
     occurred_to: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
+
+
+class ReadingWeeklyPayload(ReadingWeeklySelection):
     pauses: list[ReadingPause] = Field(default_factory=list, max_length=200)
+
+
+@router.get('/reading-weekly-sync')
+def weekly_sync_status(class_id: str, occurred_from: str, occurred_to: str,
+                       user=Depends(require_permission('plans:credit_settlement_post'))):
+    return _call(reading_sync_queue.status, user['id'], class_id, occurred_from, occurred_to)
+
+
+@router.post('/reading-weekly-sync', status_code=202)
+def weekly_sync_request(payload: ReadingWeeklySelection,
+                        user=Depends(require_permission('plans:credit_settlement_post'))):
+    return _call(reading_sync_queue.request, user['id'], payload.class_id, payload.occurred_from, payload.occurred_to)
 
 @router.get('/reading-weekly-roster')
 def reading_roster(class_id: str, occurred_from: str, occurred_to: str, user=Depends(require_permission('exports:normal'))):

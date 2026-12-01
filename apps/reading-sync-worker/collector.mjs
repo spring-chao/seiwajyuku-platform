@@ -96,11 +96,11 @@ export async function collect(page,{sourceTitle,searchTerm=sourceTitle,interval,
   const exportedReply=await(await exported).json();
   if(exportedReply.code!==before.responseCode)throw Error('EXPORT_NOT_ACCEPTED');
   let after,created;
-  for(let attempt=0;attempt<8;attempt++){
+  for(let attempt=0;attempt<12;attempt++){
    after=await downloadInventory(page);created=createdExport(before,after);
    if(created)break;
    await after.dialog.getByRole('button',{name:'确定',exact:true}).click();
-   await new Promise(resolve=>setTimeout(resolve,500));
+   await new Promise(resolve=>setTimeout(resolve,750));
   }
   if(!created)throw Error('EXPORT_TASK_ASSOCIATION_UNCERTAIN');
   const index=after.records.findIndex(r=>r.bizId===created.bizId);
