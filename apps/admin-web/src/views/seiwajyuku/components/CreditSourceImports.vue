@@ -728,6 +728,7 @@ onMounted(() => perform(reload));
       <p v-if="canSyncReading && (syncReceipt || syncNotice)" aria-live="polite">
         {{ syncNotice || (syncReceipt?.empty_report ? "已同步，学习平台官网在该区间无记录" : syncLabels[syncReceipt?.status || "MISSING"]) }}
         <template v-if="syncReceipt?.saved_rows !== undefined && !syncReceipt.empty_report">。已保存 {{ syncReceipt.saved_rows }} 条</template>
+        <template v-if="syncReceipt?.posting_completed && syncReceipt.posted_entries !== undefined">，已入账 {{ syncReceipt.posted_entries }} 条</template>
         <template v-if="syncReceipt?.unmatched_rows">，{{ syncReceipt.unmatched_rows }} 条待核对</template>
       </p>
       <p v-if="weeklyPauses.length">临时暂停用于参加课程等特殊情况，只影响本次统计的应打卡天数。可指定部分日期，不改变档案、原始记录和学分；无需填写病情等私人信息。</p>

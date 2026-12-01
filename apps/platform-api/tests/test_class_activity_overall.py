@@ -75,6 +75,21 @@ def test_overall_counts_never_bypass_event_scope_or_guess_a_missing_class():
     assert group['overall_registration_count'] is None and group['overall_participation_rate'] is None
 
 
+def test_onsite_review_uses_exact_signin_group_and_existing_scope():
+    f, event = fixture()
+    actor = {'id': fetch_one("SELECT id FROM app_users WHERE username='admin'")['id']}
+    with transaction() as c:
+        group = execute(c, 'SELECT external_group_id FROM attendance_event_groups WHERE id=?', (event,)).fetchone()
+        external_id = group['external_group_id']
+        execute(c, "UPDATE attendance_event_groups SET source_key='signin' WHERE id=?", (event,))
+
+    rows = list_activity_sessions(external_group_id=external_id, user=actor)['data']
+    assert len(rows) == 3
+    assert {row['id'] for row in rows} == {event}
+    with patch('app.api.attendance.accessible_org_ids', return_value={f['other_class_id']}):
+        assert list_activity_sessions(external_group_id=external_id, user=actor)['data'] == []
+
+
 def test_source_identity_aliases_deduplicate_and_missing_identity_keeps_total_pending():
     f,event=fixture()
     actor={'id':fetch_one("SELECT id FROM app_users WHERE username='admin'")['id']}

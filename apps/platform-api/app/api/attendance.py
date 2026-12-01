@@ -14,7 +14,7 @@ import hmac
 import re
 from io import BytesIO
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -686,11 +686,11 @@ def _attendance_flag_label(value: object | None, score_present: bool) -> str:
 
 @router.get("/activity-sessions")
 def list_activity_sessions(
-    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    month: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}$")] = None,
     org_unit_id: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    external_group_id: str | None = Query(default=None, min_length=1, max_length=128),
+    external_group_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
     user: dict = Depends(require_permission("members:read")),
 ) -> dict:
     """List one row per attendance session with session-scoped statistics."""

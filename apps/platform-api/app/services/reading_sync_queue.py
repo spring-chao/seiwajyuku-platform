@@ -115,6 +115,7 @@ def _classify(result):
 
 
 def claim():
+    sources.credits._write_allowed()
     machine, mapping = sync.configuration()
     # Keep manual and recovery queue claims serial. Only the class row lock
     # for this short claim transaction is shared and no network I/O runs here.
@@ -139,8 +140,16 @@ def claim():
                 try:
                     _operator(task['actor'], class_id)
                 except (PermissionError, ValueError):
-                    _save(c, {**task, 'status': 'NEEDS_REVIEW', 'error_code': 'REQUESTER_SCOPE_CHANGED'}, machine)
+                    _save(c, {**task, 'status': 'NEEDS_REVIEW', 'error_code': 'REQUESTER_SCOPE_CHANGED',
+                              'updated_at': time.time()}, machine)
                     continue
+            source_meeting_id = mapping[class_id]['source_meeting_id']
+            try:
+                sync.scope(class_id, source_meeting_id)
+            except PermissionError:
+                _save(c, {**task, 'status': 'NEEDS_REVIEW', 'error_code': 'MACHINE_SCOPE_CHANGED',
+                          'updated_at': time.time()}, machine)
+                continue
             if task['attempts'] >= MAX_ATTEMPTS or task['polls'] >= POSTING_POLLS:
                 _save(c, {**task, 'status': 'NEEDS_REVIEW' if task.get('import_id') else 'FAILED',
                           'error_code': 'RETRY_LIMIT_REACHED', 'updated_at': time.time()}, machine)
@@ -152,11 +161,12 @@ def claim():
                 task['attempts'] += 1
             _save(c, task, machine)
             return {**{k: task.get(k) for k in ('class_id', 'start', 'end', 'job_id', 'lease', 'import_id', 'file_sha256')},
-                    'source_meeting_id': mapping[class_id]['source_meeting_id']}
+                    'source_meeting_id': source_meeting_id}
         return None
 
 
 def finish(class_id, start, end, job_id, lease, result):
+    sources.credits._write_allowed()
     machine, _ = sync.configuration()
     sync.validate_interval(start, end)
     with transaction() as c:
@@ -178,6 +188,7 @@ def finish(class_id, start, end, job_id, lease, result):
 
 def enqueue_recovery(intervals):
     """Recover missing and failed scheduled intervals without touching review items."""
+    sources.credits._write_allowed()
     machine, mapping = sync.configuration()
     today = datetime.now(ZoneInfo('Asia/Shanghai')).date()
     earliest = max(date(2026, 10, 1), today - timedelta(days=RECOVERY_DAYS))
