@@ -1,1 +1,6 @@
-{"navigationBarTitleText":"学长服务助手"}
+{
+  "navigationBarTitleText": "学长服务助手",
+  "usingComponents": {
+    "teaching-goals": "/components/teaching-goals/index"
+  }
+}

@@ -1,4 +1,5 @@
 <view class="page-shell">
+  <teaching-goals wx:if="{{!loading && member}}" automatic="{{true}}" />
   <view class="hero-card">
     <view class="eyebrow">学长服务</view>
     <view class="hero-title">{{identityState === 'bound' ? '欢迎回来' : '学长服务助手'}}</view>

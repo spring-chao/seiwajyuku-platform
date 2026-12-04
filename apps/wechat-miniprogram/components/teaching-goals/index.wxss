@@ -1,0 +1,39 @@
+.goals-entry {
+  margin: 0 0 24rpx;
+  background: #fff;
+  color: #741f2b;
+  border-radius: 20rpx;
+  font-weight: 600;
+}
+.goals-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 90;
+  background: rgba(38, 20, 22, .55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32rpx;
+}
+.goals-dialog {
+  width: 100%;
+  max-width: 640rpx;
+  box-sizing: border-box;
+  padding: 36rpx;
+  background: #fff;
+  border-radius: 24rpx;
+  color: #311b1e;
+}
+.goals-title { font-size: 34rpx; font-weight: 700; margin-bottom: 14rpx; }
+.goals-meta { font-size: 25rpx; color: #6a5357; margin: 8rpx 0; }
+.goals-question { font-size: 32rpx; line-height: 1.55; margin: 30rpx 0; }
+.goals-error { color: #9c263a; font-size: 26rpx; margin: 14rpx 0; }
+.goals-actions { display: flex; gap: 16rpx; }
+.goals-actions button { flex: 1; background: #f6eaed; color: #741f2b; }
+.goals-link { margin-top: 12rpx; background: #fff; color: #6a5357; font-size: 27rpx; }
+.goals-link::after, .goals-item::after { border: 0; }
+.goals-list { max-height: 55vh; }
+.goals-item { background: #fbf4f5; text-align: left; margin: 12rpx 0; padding: 16rpx; font-size: 27rpx; line-height: 1.5; }

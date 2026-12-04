@@ -21,6 +21,7 @@ from app.services.wechat_identity import (
     verify_staff_binding,
     verify_member_binding,
 )
+from app.services.teaching_goals import get_member_goals, save_member_goal
 from app.services import wechat_operations
 from app.services.signin_engine import SigninEngineError
 from app.services.volunteer_positions import (
@@ -213,6 +214,43 @@ def learning_summary(
     except ValueError as exc:
         raise HTTPException(401, str(exc)) from exc
     return {"success": True, "data": data}
+
+
+class TeachingGoalResponsePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    binding_id: int = Field(ge=1)
+    code: str = Field(min_length=1, max_length=64)
+    decision: Literal["yes", "no", "later"]
+
+
+@router.get("/teaching-goals")
+def teaching_goals(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+) -> dict:
+    token = _session_token(credentials)
+    try:
+        session = resolve_member_session(token)
+    except WeChatIdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    return {"success": True, "data": get_member_goals(session["member_id"])}
+
+
+@router.put("/teaching-goals/response")
+def teaching_goal_response(
+    payload: TeachingGoalResponsePayload,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+) -> dict:
+    token = _session_token(credentials)
+    try:
+        session = resolve_member_session(token)
+        save_member_goal(session["member_id"], payload.binding_id, payload.code, payload.decision)
+    except WeChatIdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"success": True}
 
 
 @router.get("/participation-history")
