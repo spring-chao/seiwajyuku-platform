@@ -1,0 +1,33 @@
+<button wx:if="{{!automatic}}" class="goals-entry" bindtap="loadGoals">教学目标</button>
+<view wx:if="{{question || panelOpen}}" class="goals-overlay">
+  <view class="goals-dialog" aria-role="dialog" aria-label="教学目标自评">
+    <view class="goals-title">教学目标自评</view>
+    <block wx:if="{{question}}">
+      <view class="goals-meta">{{question.class_name}} · 第 {{question.year}} 学年 · 第 {{question.stage}} 次班会</view>
+      <view wx:if="{{automatic}}" class="goals-meta">第 {{progress}} 题，共 {{total}} 题</view>
+      <view class="goals-question">{{question.question}}</view>
+      <view class="goals-meta">这项目标是否已达成？</view>
+      <view wx:if="{{error}}" class="goals-error">{{error}}</view>
+      <view class="goals-actions">
+        <button disabled="{{saving}}" data-decision="yes" bindtap="submit">是</button>
+        <button disabled="{{saving}}" data-decision="no" bindtap="submit">否</button>
+      </view>
+      <button wx:if="{{automatic}}" class="goals-link" disabled="{{saving}}" data-decision="later" bindtap="submit">稍后填写</button>
+      <button wx:else class="goals-link" disabled="{{saving}}" bindtap="close">返回列表</button>
+    </block>
+    <block wx:else>
+      <view wx:if="{{loading}}" class="goals-meta">正在加载…</view>
+      <view wx:elif="{{error}}" class="goals-error">{{error}}</view>
+      <view wx:elif="{{!items.length}}" class="goals-meta">暂无可填写的教学目标</view>
+      <scroll-view wx:else scroll-y class="goals-list">
+        <button wx:for="{{items}}" wx:key="key" class="goals-item" data-key="{{item.key}}" bindtap="editGoal">
+          <view class="goals-meta">{{item.class_name}} · 第 {{item.stage}} 学习阶段</view>
+          <view>{{item.question}}</view>
+          <view class="goals-meta">{{item.achieved === null ? '未填写' : item.achieved ? '已达成' : '未达成'}}</view>
+        </button>
+      </scroll-view>
+      <button wx:if="{{error && !loading}}" class="goals-link" bindtap="loadGoals">重新加载</button>
+      <button class="goals-link" bindtap="close">关闭</button>
+    </block>
+  </view>
+</view>

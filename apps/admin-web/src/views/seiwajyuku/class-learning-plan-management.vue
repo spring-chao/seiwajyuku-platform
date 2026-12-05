@@ -19,6 +19,8 @@ import {
   type LearningPlanHistory
 } from "@/api/learning-plan-management";
 
+import TeachingGoalReport from "./teaching-goal-report.vue";
+
 defineOptions({ name: "ClassLearningPlanManagement" });
 
 const loading = ref(false);
@@ -614,6 +616,9 @@ onMounted(load);
           </el-form>
         </el-tab-pane>
 
+        <el-tab-pane label="教学目标达成" name="teaching-goals" lazy>
+          <TeachingGoalReport v-if="activeTab === 'teaching-goals' && selectedClassId" :key="selectedClassId" :class-id="selectedClassId" />
+        </el-tab-pane>
         <el-tab-pane label="轮次历史与审计" name="history">
           <el-alert title="历史计划绑定、班会、小组学习会、签到、合影和学分事实均保留；此处只读。" type="info" :closable="false" />
           <el-table :data="history?.bindings || []" row-key="id" class="history-table">

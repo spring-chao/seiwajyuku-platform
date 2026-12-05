@@ -5,10 +5,12 @@ import hashlib
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.api.auth import require_permission
+from app.services.teaching_goal_import import MAX_FILE_SIZE, import_goals
+from app.services.teaching_goals import get_class_goal_report
 from app.services.learning_cycles import (
     bind_class_learning_plan,
     clear_learning_cycle_schedule_override,
@@ -630,6 +632,35 @@ def learning_progress(
         raise HTTPException(403, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+    return {"success": True, "data": data}
+
+
+@router.post("/classes/{class_org_unit_id}/teaching-goals/import")
+def import_class_teaching_goals(
+    class_org_unit_id: str,
+    file: UploadFile = File(...),
+    year: int = Form(..., ge=1, le=3),
+    preview_id: str | None = Form(None, pattern=r"^[0-9a-f]{64}$"),
+    user: dict = Depends(require_permission("plans:period_write")),
+) -> dict:
+    try:
+        data = import_goals(user["id"], class_org_unit_id, year, file.file.read(MAX_FILE_SIZE + 1), preview_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"success": True, "data": data}
+
+
+@router.get("/classes/{class_org_unit_id}/teaching-goals")
+def class_teaching_goals(
+    class_org_unit_id: str,
+    user: dict = Depends(require_permission("plans:read")),
+) -> dict:
+    try:
+        data = get_class_goal_report(user["id"], class_org_unit_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     return {"success": True, "data": data}
 
 

@@ -17,6 +17,7 @@
   </view>
 
   <block wx:if="{{!loading && member}}">
+    <teaching-goals />
     <view class="section-card">
       <view class="section-title">当前学习服务</view>
       <view wx:if="{{currentLearningErrorMessage}}" class="empty-copy error">{{currentLearningErrorMessage}}</view>

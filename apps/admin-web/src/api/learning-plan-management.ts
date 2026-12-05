@@ -161,6 +161,36 @@ export const getLearningPlanHistory = (classOrgUnitId: string) =>
     `/api/v1/classes/${encodeURIComponent(classOrgUnitId)}/learning-plan-history`
   );
 
+export type TeachingGoalImportPreview = {
+  preview_id: string;
+  members: number;
+  writes: number;
+  unchanged: number;
+  errors: string[];
+  error_count: number;
+};
+
+export const importClassTeachingGoals = (classId: string, data: FormData) =>
+  http.request<{ success: boolean; data: TeachingGoalImportPreview }>(
+    "post", `/api/v1/classes/${encodeURIComponent(classId)}/teaching-goals/import`,
+    { data, headers: { "Content-Type": "multipart/form-data" } }
+  );
+
+export const getClassTeachingGoals = (classId: string) =>
+  http.request<{ success: boolean; data: {
+    roster_count: number;
+    items: {
+      code: string;
+      stage: number;
+      question: string;
+      yes: number;
+      no: number;
+      unanswered: number;
+      achievement_rate: number | null;
+      response_rate: number | null;
+    }[];
+  } }>("get", `/api/v1/classes/${encodeURIComponent(classId)}/teaching-goals`);
+
 export const bindLearningPlan = (
   classOrgUnitId: string,
   data: {
