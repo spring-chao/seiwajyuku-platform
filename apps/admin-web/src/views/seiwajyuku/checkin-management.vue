@@ -35,7 +35,8 @@ import {
   manualCheckinReason,
   attendanceEventEnded,
   compareAttendanceGroups,
-  filterAttendanceRows
+  filterAttendanceRows,
+  participationRateLabel
 } from "@/utils/attendanceManagement.mjs";
 
 defineOptions({ name: "CheckinManagement" });
@@ -156,7 +157,13 @@ function selectCheckin(id: string, value: boolean | string | number) {
 
 const groupRows = computed(() =>
   Object.entries(stats.value?.groups || {}).map(
-    ([name, counts]: [string, any]) => ({ name, ...counts })
+    ([name, counts]: [string, { total: number; checked: number }]) => {
+      const { total, checked } = counts;
+      const rate = Number.isFinite(total) && total > 0 && Number.isFinite(checked)
+        ? checked / total
+        : null;
+      return { name, ...counts, participationRate: participationRateLabel(rate, 1) };
+    }
   )
 );
 const allowRoster = computed(
@@ -1781,7 +1788,9 @@ onUnmounted(() => {
                   prop="total"
                   label="报名人数" /><el-table-column
                   prop="checked"
-                  label="实际签到人数" /></el-table></el-collapse-item
+                  label="实际签到人数" /><el-table-column
+                  prop="participationRate"
+                  label="参会率" /></el-table></el-collapse-item
           ></el-collapse>
         </el-card>
       </el-drawer>
