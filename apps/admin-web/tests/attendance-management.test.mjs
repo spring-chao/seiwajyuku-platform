@@ -457,7 +457,7 @@ function harness(api = async () => ({ ok: true }), xlsx = XLSXModule, dialogs = 
   });
   vm.runInContext(
     output +
-      "\nglobalThis.state = { konpaSummary, konpaIntentCounts, konpaLoadError, selected, workspaceVisible, activeEventId, stats, people, personFilter, personKeyword, selectedCheckins, detailLoading, importTarget, importAttendees, importGroupField, preview, previewFingerprint, error, editor, regionId, editingId, classOptions, groupOptions, orgOptions, organizations, rosterOptions, rosterMembers, rosterSource, rosterVersion, rosterOptionId, code, codeEvent, codeVersion, codeKind, editorActivityTypes, creationAttendees, creationPreview, creationPreviewFingerprint }; globalThis.actions = { eventName, sessionName, selectEvent, confirmEvent, previewImport, applyImport, saveEditor, createCode, openCommonCode, previewCreation, openEditor, confirmPerson, confirmSelectedCheckins, selectAllCheckins, exportExcel };",
+      "\nglobalThis.state = { konpaSummary, konpaIntentCounts, konpaLoadError, selected, workspaceVisible, activeEventId, stats, groupRows, people, personFilter, personKeyword, selectedCheckins, detailLoading, importTarget, importAttendees, importGroupField, preview, previewFingerprint, error, editor, regionId, editingId, classOptions, groupOptions, orgOptions, organizations, rosterOptions, rosterMembers, rosterSource, rosterVersion, rosterOptionId, code, codeEvent, codeVersion, codeKind, editorActivityTypes, creationAttendees, creationPreview, creationPreviewFingerprint }; globalThis.actions = { eventName, sessionName, selectEvent, confirmEvent, previewImport, applyImport, saveEditor, createCode, openCommonCode, previewCreation, openEditor, confirmPerson, confirmSelectedCheckins, selectAllCheckins, exportExcel };",
     context
   );
   vm.runInContext("globalThis.state.autoRefresh = autoRefresh;", context);
@@ -485,6 +485,24 @@ test("onsite activity headings show the unified meeting title while sessions rem
     assert.equal(JSON.stringify(row),original);
   }
   assert.equal(h.calls.length,0);
+});
+
+test("onsite group attendance rates use checked counts and handle zero registrations", () => {
+  const { state } = harness();
+  state.stats.value = {
+    groups: {
+      "合成分中心一": { total: 12, checked: 5 },
+      "合成分中心二": { total: 5, checked: 5 },
+      "合成分中心三": { total: 5, checked: 0 },
+      "合成分中心四": { total: 0, checked: 0 },
+      "合成分中心五": { total: 5, checked: 6 },
+      "合成分中心六": { total: 5, checked: null }
+    }
+  };
+  assert.deepEqual(
+    Array.from(state.groupRows.value, row => row.participationRate),
+    ["41.7%", "100.0%", "0.0%", "—", "120.0%", "—"]
+  );
 });
 
 test("onsite bulk signup uses only eligible visible registrations and reports partial results", async () => {
