@@ -771,8 +771,6 @@ def create_study_meeting(
             "SELECT * FROM study_meeting_sessions WHERE study_group_org_unit_id=? AND learning_cycle_id=? "
             "AND (submitted_at IS NOT NULL OR status='SUBMITTED') ORDER BY id DESC LIMIT 1",
             (target['group_org_unit_id'],cycle['id'])).fetchone()
-        if previous:
-            meeting_day = str(previous['meeting_date'])[:10]
         existing = execute(connection,
             "SELECT * FROM study_meeting_sessions WHERE study_group_org_unit_id=? "
             "AND learning_cycle_id=? AND status<>'CANCELLED' ORDER BY id DESC LIMIT 1",
@@ -786,9 +784,9 @@ def create_study_meeting(
                 same_home = {r['member_id'] for r in payload['home_attendees']} == set(home_ids)
                 same_cross = {r['member_id'] for r in payload['cross_group_attendees']} == set(cross_ids)
                 same_courses = {r['course_key'] for r in payload['courses']} == set(keys)
-                if (learning_content_results is not None and same_home and same_cross
-                        and int(existing['created_by_member_id']) == member_id
-                        and str(existing['meeting_date']) == meeting_day):
+                same_date = str(existing['meeting_date'])[:10] == meeting_day
+                if (learning_content_results is not None and same_home and same_cross and same_date
+                        and int(existing['created_by_member_id']) == member_id):
                     # Only the creator may sync the same unsubmitted draft.
                     # Keep photo/attendees and retain existing pricing snapshots.
                     retained = {item['course_key']: item for item in payload['courses']}
@@ -807,7 +805,7 @@ def create_study_meeting(
                                     after={"courses": snapshots, "learning_content_results": learning_content_results,
                                            "created_by_member_id": member_id})
                     return _session_payload(connection, int(existing['id']))
-                if same_home and same_cross and same_courses:
+                if same_home and same_cross and same_courses and same_date:
                     # A lost creation response or restarted photo upload retries
                     # the original draft instead of creating another fact.
                     return payload

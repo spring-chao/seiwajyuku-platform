@@ -75,13 +75,16 @@ def _review_post(session):
 
 @pytest.mark.parametrize('reviewed',[False,True])
 def test_resubmission_before_or_after_review_replaces_only_after_success(monkeypatch,tmp_path,reviewed):
-    from app.services.study_meetings import create_study_meeting,submit_study_meeting
+    from app.services.study_meetings import submit_study_meeting
+    monkeypatch.setattr('app.services.study_meetings._business_today', lambda: '2026-11-19')
     f,first=prepared()
     if reviewed:
         d=get_study_meeting_record_for_operations(actor_user_id=_admin_id(),session_id=first['id'])
         confirm_meeting_review(actor_user_id=_admin_id(),session_id=first['id'],expected_fingerprint=d['review_fingerprint'])
+    monkeypatch.setattr('app.services.study_meetings._business_today', lambda: '2026-12-13')
     draft=create(f)
     assert draft['id']!=first['id'] and draft['status']=='DRAFT'
+    assert str(draft['meeting_date']) == '2026-12-13'
     assert [r['id'] for r in list_study_meeting_records(actor_user_id=_admin_id(),class_org_unit_id=f['class_id'])]==[first['id']]
     with pytest.raises(StudyMeetingError,match='合影'):
         submit_study_meeting(member_id=f['member_id'],session_id=draft['id'])
@@ -96,11 +99,34 @@ def test_resubmission_before_or_after_review_replaces_only_after_success(monkeyp
         submit_study_meeting(member_id=f['member_id'],session_id=draft['id'])
     assert fetch_one('SELECT status FROM study_meeting_sessions WHERE id=?',(first['id'],))['status']=='SUBMITTED'
     second=_resubmit(f,monkeypatch,tmp_path)
-    assert second['id']==draft['id'] and second['meeting_date']==first['meeting_date']
-    assert fetch_one('SELECT status FROM study_meeting_sessions WHERE id=?',(first['id'],))['status']=='CANCELLED'
+    assert second['id']==draft['id'] and second['meeting_date']==draft['meeting_date']
+    original = fetch_one('SELECT status, meeting_date FROM study_meeting_sessions WHERE id=?', (first['id'],))
+    assert original['status'] == 'CANCELLED'
+    assert str(original['meeting_date']) == '2026-11-19'
     assert [r['id'] for r in list_study_meeting_records(actor_user_id=_admin_id(),class_org_unit_id=f['class_id'])]==[second['id']]
     assert get_study_meeting_record_for_operations(actor_user_id=_admin_id(),session_id=second['id'])['review_status']=='UNCONFIRMED'
     assert submit_study_meeting(member_id=f['member_id'],session_id=second['id'])['id']==second['id']
+
+
+def test_editing_date_with_the_same_attendees_replaces_unsubmitted_draft():
+    from app.services.study_meetings import create_study_meeting
+
+    f, first = prepared()
+    args = {
+        'member_id': f['member_id'],
+        'group_org_unit_id': f['group_id'],
+        'member_ids': [f['member_id']],
+        'cross_group_member_ids': [f['other_member_id']],
+        'has_course': False,
+    }
+    draft = create_study_meeting(**args, meeting_date='2026-12-13')
+    replacement = create_study_meeting(**args, meeting_date='2026-12-11')
+
+    assert replacement['id'] != draft['id']
+    assert str(replacement['meeting_date']) == '2026-12-11'
+    assert create_study_meeting(**args, meeting_date='2026-12-11')['id'] == replacement['id']
+    assert fetch_one('SELECT status FROM study_meeting_sessions WHERE id=?', (draft['id'],))['status'] == 'CANCELLED'
+    assert fetch_one('SELECT status FROM study_meeting_sessions WHERE id=?', (first['id'],))['status'] == 'SUBMITTED'
 
 
 def test_record_pages_prioritize_pending_and_filter_by_current_review():
