@@ -9,8 +9,8 @@
     </view>
     <view class="section-card">
       <view class="section-title">召开日期</view>
-      <picker mode="date" value="{{meetingDate}}" end="{{today}}" disabled="{{submitting || assignment.previous_submission}}" bindchange="changeMeetingDate">
-        <view class="section-hint">{{meetingDate}}{{assignment.previous_submission ? "" : " · 选择日期 ›"}}</view>
+      <picker mode="date" value="{{meetingDate}}" end="{{today}}" disabled="{{submitting}}" bindchange="changeMeetingDate">
+        <view class="section-hint">{{meetingDate}} · 选择日期 ›</view>
       </picker>
     </view>
     <view class="section-card">

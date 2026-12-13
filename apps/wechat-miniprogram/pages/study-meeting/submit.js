@@ -65,7 +65,7 @@ Page({
       const allRequiredContentConfirmed = requiredLearningContentConfirmed(learningContentResults);
       const today = localDateString();
       this.setData({ assignment, today,
-        meetingDate: draft.meeting_date || assignment.previous_submission?.meeting_date || today,
+        meetingDate: draft.meeting_date || today,
         meetingPlanReady: Boolean(meetingPlan && hasCurrentCycle),
         meetingPlanError, meetingSteps: meetingPlan ? meetingPlan.steps : [],
         learningContentResults, requiredContentCount, completedRequiredCount,
@@ -232,14 +232,13 @@ Page({
       const confirmation = await new Promise((resolve, reject) => wx.showModal({
         title: previous ? "本期已提交" : "确认提交",
         content: previous
-          ? `${period}已提交，原召开日期为 ${previous.meeting_date}。确认重提将更新本期有效记录并交后台重新核实。如是下一期或对期次有疑问，请取消并联系专职人员。`
+          ? `${period}已提交，原召开日期为 ${previous.meeting_date}，本次登记日期为 ${payload.meeting_date}。确认重提将更新本期有效记录并交后台重新核实。如是下一期或对期次有疑问，请取消并联系专职人员。`
           : `本次登记为${period}，召开日期为 ${payload.meeting_date}。请确认提交。`,
         confirmText: previous ? "确认重提" : "确认提交",
         success: resolve,
         fail: reject
       }));
       if (!current() || !confirmation.confirm) return;
-      if (previous) payload.meeting_date = previous.meeting_date;
       const fingerprint = JSON.stringify(payload);
       // Retry the same draft after upload/submit failure; never silently submit twice.
       if (draft.sessionId && draft.payloadFingerprint !== fingerprint) {

@@ -29,12 +29,14 @@ function harness() {
     }
     if (url === "/api/v1/study-meetings") {
       state.createCount++;
+      state.createPayload = options.data;
       if (state.createError) throw new Error(state.createError);
       state.session = { id: 42, status: "DRAFT", evidence: null };
       return { data: state.session };
     }
     if (url.endsWith("/submit")) {
       state.submitCount++;
+      state.submitPayload = options.data;
       if (state.submit) return state.submit.promise;
       state.session.status = "SUBMITTED";
     }
@@ -54,6 +56,9 @@ function harness() {
   let page;
   vm.runInNewContext(fs.readFileSync(path.join(root, "pages/study-meeting/submit.js"), "utf8"), {
     Page: value => { page = value; }, getApp: () => app,
+    Date: class extends Date {
+      static now() { return Date.parse("2026-12-12T16:30:00Z"); }
+    },
     require: name => name.endsWith("page-session") ? guard.exports : name.endsWith("study-meeting")
       ? require("../utils/study-meeting") : { request, uploadPhoto },
     wx: {
@@ -118,6 +123,28 @@ test("canceling same-period replacement does not write or upload", async () => {
   assert.equal(state.submitCount, 0);
   assert.equal(page.data.submitting, false);
 });
+
+for (const date of [null, "2026-12-11"]) {
+  test(`same-period replacement uses the displayed ${date ? "selected" : "default"} date`, async () => {
+    const { page, state, pick } = harness();
+    state.session = { id: 21, status: "SUBMITTED" };
+    await page.loadContext();
+    assert.equal(page.data.meetingDate, "2026-12-13");
+    if (date) page.changeMeetingDate({ detail: { value: date } });
+    const choosing = page.choosePhoto();
+    pick();
+    await choosing;
+    await page.loadContext();
+
+    const expectedDate = date || "2026-12-13";
+    assert.equal(page.data.meetingDate, expectedDate);
+    await page.submit();
+    assert.match(state.confirmation.content, /原召开日期为 2026-11-20/);
+    assert.ok(state.confirmation.content.includes(`本次登记日期为 ${expectedDate}`));
+    assert.equal(state.createPayload.meeting_date, expectedDate);
+    assert.equal(state.submitPayload.confirmed_previous_submission_id, 21);
+  });
+}
 
 test("creation rejection stays visible with its reason and preserves the chosen photo", async () => {
   const {page,state,pick,app}=harness();
