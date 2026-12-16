@@ -47,6 +47,10 @@ def test_annual_board_uses_posted_months_and_net_total(reading_fixture):
     assert [cell.value for cell in row[4:8]] == [28, 0, 23, 0]
     assert row[4].value == sum(c.value or 0 for c in row[5:26])
     assert row[26].value == 1
+    cumulative = sheet.parent["逐月累计"]
+    monthly = next(r for r in cumulative.iter_rows(min_row=5) if r[2].value == f["name"])
+    assert [cell.value for cell in monthly[4:]] == [28, 0, 0, 26, 26, 2, 28]
+    assert monthly[-1].value == row[4].value
     assert sheet["AC6"].value == 23 and "AC6:AC7" in sheet.merged_cells
     assert sum(r[4].value for r in board("2026-02").iter_rows(min_row=6)) == 26
     assert fetch_one("SELECT id FROM audit_logs WHERE action='learning.credit.annual_class_export' "
@@ -89,3 +93,15 @@ def test_annual_api_scope_and_blank_month(reading_fixture):
             assert client.get(path, params={**params, "month": "2026-13"}).status_code == 400
         finally:
             app.dependency_overrides.pop(current_user, None)
+
+
+def test_mid_november_start_includes_december_and_stops_at_year_end():
+    months = list(annual._months(date(2026, 11, 12), date(2027, 1, 15)))
+    scores = [8, 2, 0, 4, 0, 0] + [0] * 12 + [0, 3, -1]
+    row = [1, "小组", "学员", "辅导员", 16, *scores, 1, None, 12, None, None]
+    data = annual._board("测试班", months, [(1, "group", row)], "跨年累计")
+    book = load_workbook(BytesIO(data), data_only=True)
+    sheet = book["逐月累计"]
+    assert [sheet.cell(3, col).value for col in [6, 8, 10]] == ["2026年11月", "2026年12月", "2027年1月"]
+    assert [cell.value for cell in sheet[5][4:]] == [16, 12, 12, 5, 17, -1, 16]
+    assert book.active["E6"].value == sheet["K5"].value

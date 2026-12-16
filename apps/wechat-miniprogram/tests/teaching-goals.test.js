@@ -81,9 +81,17 @@ test("monthly automatic reminder is separate from manual self-assessment", async
   assert.equal(next.data.question, null);
   await next.loadGoals(true);
   assert.equal(next.data.panelOpen, true);
+  assert.equal(next.data.incomplete, 1);
   next.editGoal({ currentTarget: { dataset: { key: "g" } } });
   await next.submit(action("yes"));
   assert.equal(next.data.items[0].achieved, true);
+  assert.equal(next.data.completed, 1);
+  assert.equal(next.data.incomplete, 0);
+  next.editGoal({ currentTarget: { dataset: { key: "g" } } });
+  await next.submit(action("no"));
+  assert.equal(next.data.completed, 0);
+  assert.equal(next.data.incomplete, 1);
+  assert.equal(next.data.items[0].achieved, false);
   next.close();
   item.reminder_slot = "2027-01";
   await next.loadGoals();

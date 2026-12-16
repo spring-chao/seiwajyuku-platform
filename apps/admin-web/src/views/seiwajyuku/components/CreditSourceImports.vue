@@ -94,6 +94,7 @@ const weeklyForm = reactive({ class_id: "", occurred_from: "", occurred_to: "" }
 const exportCenters = ref<{ id: string; name: string }[]>([]);
 const reportToday = new Intl.DateTimeFormat("sv-SE", {timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const annualYear = ref<number>();
+const annualCutoff = ref("");
 const evaluationForm = reactive({ class_id: "", month: reportToday.slice(0, 7) });
 const recentStart = () => new Date(Date.parse(reportToday + "T00:00:00Z") - 6 * 86400000).toISOString().slice(0, 10);
 const importFilters = reactive({ class_id: "", kind: "", status: "", created_from: recentStart(), created_to: reportToday });
@@ -448,14 +449,19 @@ const reload = async () => {
   );
   if (failures.length) error.value = failures.join("；");
 };
-const exportEvaluation = (annual = false) => perform(async () => {
+const exportAnnual = () => perform(async () => {
+  const selected = exportClasses.value.find(item => item.id === exportForm.class_id);
+  if (!selected) throw new Error("请先选择一个班级");
+  const month = annualCutoff.value || reportToday.slice(0, 7);
+  const label = annualYear.value ? "第" + annualYear.value + "学年" : "学年";
+  download(await annualClassCreditExport(selected.id, month, annualYear.value),
+    selected.name + " " + label + "累计学分截至" + month + ".xlsx");
+}, true);
+
+const exportEvaluation = () => perform(async () => {
   const { class_id, month } = evaluationForm;
   const selected = exportClasses.value.find(item => item.id === class_id);
   if (!selected || !month) throw new Error("请选择统计月份和班级");
-  if (annual) {
-    download(await annualClassCreditExport(class_id, month, annualYear.value), selected.name + " 学年累计学分截至" + month + ".xlsx");
-    return;
-  }
   download(await classMeetingEvaluationExport(class_id, month), `${selected.name} ${month} 班会评选.xlsx`);
 }, true);
 
@@ -715,6 +721,20 @@ onMounted(() => perform(reload));
           >导出学分（含新增来源）</el-button
         ></el-form
       >
+      <el-form inline class="annual-export">
+        <el-form-item label="累计学年">
+          <el-select v-model="annualYear" clearable placeholder="当前学年" style="width: 140px" :disabled="busy">
+            <el-option v-for="n in 3" :key="n" :value="n" :label="'第' + n + '学年'" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="累计至">
+          <el-date-picker v-model="annualCutoff" type="month" value-format="YYYY-MM" placeholder="最新（截至昨天）" :disabled="busy" />
+        </el-form-item>
+        <el-button type="primary" :loading="busy" :disabled="!exportForm.class_id" @click="exportAnnual">
+          导出班级年度学分
+        </el-button>
+      </el-form>
+      <p>年度表使用上方所选班级，包含全班学员，不受「学员」和「新增日期」限制。默认从学年开始累计至昨天，已结束的学年截止到第 12 次学习日。可选截止月份，查看当时的累计成绩。</p>
     </section>
     <section v-if="canExport" class="section">
       <strong>班级每周读书打卡统计</strong>
@@ -750,8 +770,7 @@ onMounted(() => perform(reload));
       </el-form>
     </section>
     <section v-if="canExport" class="section">
-      <strong>班级年度学分与班会评选统计</strong>
-      <p>年度表从本学年开始逐月列出七项学分，E 列为截至所选月的累计总分，本月截至昨天。小组排名按基础学分率计算。</p>
+      <strong>班会评选统计</strong>
       <p>导出小组评比和班级学分表。学分统计至所选月末，本月截至昨天。教学目标达成率和班会作业提交率在表内补录，数据齐全后显示参考排名。</p>
       <el-form inline>
         <el-form-item label="统计月份">
@@ -762,14 +781,6 @@ onMounted(() => perform(reload));
             <el-option v-for="c in exportClasses" :key="c.id" :value="c.id" :label="c.center_name ? `${c.name} · ${c.center_name}` : c.name" />
           </el-select>
         </el-form-item>
-        <el-form-item label="年度表学年">
-          <el-select v-model="annualYear" clearable placeholder="自动匹配" style="width: 135px" :disabled="busy">
-            <el-option v-for="n in 3" :key="n" :value="n" :label="'第' + n + '学年'" />
-          </el-select>
-        </el-form-item>
-        <el-button type="primary" :loading="busy" :disabled="!evaluationForm.class_id || !evaluationForm.month" @click="exportEvaluation(true)">
-          导出班级年度学分
-        </el-button>
         <el-button :loading="busy" :disabled="!evaluationForm.class_id || !evaluationForm.month" @click="exportEvaluation()">
           导出班会评选表
         </el-button>

@@ -178,6 +178,55 @@ def _rows(c, ids, selected, start, end, months):
     return output, note
 
 
+def _monthly_totals(book, title, months, rows, note):
+    sheet = book.create_sheet("逐月累计")
+    sheet.freeze_panes = "F5"
+    sheet.sheet_view.showGridLines = False
+    last = 5 + len(months) * 2
+    center = Alignment(vertical="center", horizontal="center", wrap_text=True)
+    for n, text in [(1, title + " · 逐月累计"), (2, note)]:
+        sheet.merge_cells(start_row=n, start_column=1, end_row=n, end_column=last)
+        cell = _literal(sheet, n, 1, text)
+        cell.font = Font(name="微软雅黑", size=15 if n == 1 else 10, bold=n == 1)
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+        sheet.row_dimensions[n].height = 32 if n == 1 else 46
+    for col, label in enumerate(["序号", "小组", "学员姓名", "学习辅导员", "累计总分"], 1):
+        sheet.cell(3, col, label)
+        sheet.merge_cells(start_row=3, start_column=col, end_row=4, end_column=col)
+    for i, month in enumerate(months):
+        col = 6 + 2 * i
+        sheet.cell(3, col, f"{month.year}年{month.month}月")
+        sheet.merge_cells(start_row=3, start_column=col, end_row=3, end_column=col+1)
+        sheet.cell(4, col, "当月新增")
+        sheet.cell(4, col+1, "截至当月累计")
+    for col in range(1, last + 1):
+        sheet.column_dimensions[get_column_letter(col)].width = 8 if col == 1 else 18
+        for n in (3, 4):
+            cell = sheet.cell(n, col)
+            cell.alignment, cell.border = center, GRID
+            cell.fill = _fill("275747" if n == 3 else "DCEFE9")
+            cell.font = Font(name="微软雅黑", size=11, bold=True, color="FFFFFFFF" if n == 3 else "FF183B37")
+            sheet.row_dimensions[n].height = 26
+    for n, (_, _, row) in enumerate(rows, 5):
+        values = row[:5]
+        running = None
+        for i in range(len(months)):
+            # The board stores month columns within each of its seven bands.
+            scores = row[5+i:-5:len(months)]
+            earned = None
+            if any(score is not None for score in scores):
+                earned = sum(score for score in scores if score is not None)
+                running = (running or 0) + earned
+            values.extend([earned, running])
+        sheet.row_dimensions[n].height = 24
+        for col, value in enumerate(values, 1):
+            cell = _literal(sheet, n, col, value)
+            cell.alignment, cell.border = center, GRID
+            if col == 5 or col > 5 and col % 2 == 1:
+                cell.fill = _fill("FFF1E3" if col == 5 else "F0F8F5")
+                cell.font = Font(name="微软雅黑", size=11, bold=True)
+
+
 def _board(title, months, rows, note):
     book = Workbook()
     s = book.active
@@ -241,6 +290,7 @@ def _board(title, months, rows, note):
         if gid and len(indices) > 1:
             for col in range(last-2, last+1):
                 s.merge_cells(start_row=indices[0], start_column=col, end_row=indices[-1], end_column=col)
+    _monthly_totals(book, title, months, rows, note)
     stream = BytesIO()
     book.save(stream)
     return stream.getvalue()

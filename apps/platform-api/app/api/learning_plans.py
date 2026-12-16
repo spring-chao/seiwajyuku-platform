@@ -678,10 +678,11 @@ def export_teaching_goal_year(year: int = Query(..., ge=2000, le=9999),
 @router.get("/classes/{class_org_unit_id}/teaching-goals/export")
 def export_teaching_goals(
     class_org_unit_id: str,
+    include_members: bool = False,
     user: dict = Depends(require_permission("exports:normal")),
 ) -> Response:
     try:
-        content = export_class_goals(user["id"], class_org_unit_id)
+        content = export_class_goals(user["id"], class_org_unit_id, include_members=include_members)
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
