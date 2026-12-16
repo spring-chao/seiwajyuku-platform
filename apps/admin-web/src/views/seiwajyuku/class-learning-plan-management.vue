@@ -616,7 +616,7 @@ onMounted(load);
           </el-form>
         </el-tab-pane>
 
-        <el-tab-pane label="教学目标达成" name="teaching-goals" lazy>
+        <el-tab-pane label="教学目标达成情况" name="teaching-goals" lazy>
           <TeachingGoalReport v-if="activeTab === 'teaching-goals' && selectedClassId" :key="selectedClassId" :class-id="selectedClassId" />
         </el-tab-pane>
         <el-tab-pane label="轮次历史与审计" name="history">

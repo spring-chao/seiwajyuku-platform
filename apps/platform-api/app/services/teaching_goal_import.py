@@ -13,7 +13,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from app.db import execute, transaction
 from app.services.audit import write_audit
 from app.services.iam import accessible_org_ids
-from app.services.teaching_goals import _progress
+from app.services.teaching_goals import _progress, record_goal_progress
 from app.services.study_membership import group_roster
 from app.services.teaching_goal_catalog import GOALS
 from app.services.wechat_learning import _now_for_database
@@ -131,6 +131,7 @@ def import_goals(user_id, class_id, year, content, preview_id=None):
                     execute(connection, "INSERT INTO teaching_goal_responses(binding_id,member_id,goal_code,achieved,updated_at) "
                             "VALUES(?,?,?,?,?)", (*key, answer, now))
             if writes:
+                record_goal_progress(connection, class_id, now, user_id)
                 write_audit(connection, actor_user_id=user_id, action="TEACHING_GOALS_IMPORT",
                             resource_type="class_learning_binding", resource_id=str(binding["id"]),
                             org_unit_id=class_id, after={"year": year, "responses": len(writes), "preview_id": digest})

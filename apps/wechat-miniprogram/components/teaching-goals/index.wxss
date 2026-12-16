@@ -21,6 +21,8 @@
 .goals-dialog {
   width: 100%;
   max-width: 640rpx;
+  max-height: 88vh;
+  overflow-y: auto;
   box-sizing: border-box;
   padding: 36rpx;
   background: #fff;
@@ -33,6 +35,7 @@
 .goals-error { color: #9c263a; font-size: 26rpx; margin: 14rpx 0; }
 .goals-actions { display: flex; gap: 16rpx; }
 .goals-actions button { flex: 1; background: #f6eaed; color: #741f2b; }
+.goals-actions button:first-child { background: #741f2b; color: #fff; }
 .goals-link { margin-top: 12rpx; background: #fff; color: #6a5357; font-size: 27rpx; }
 .goals-link::after, .goals-item::after { border: 0; }
 .goals-list { max-height: 55vh; }

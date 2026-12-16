@@ -176,9 +176,46 @@ export const importClassTeachingGoals = (classId: string, data: FormData) =>
     { data, headers: { "Content-Type": "multipart/form-data" } }
   );
 
+export type AnnualGoalRow = {
+  center_id: string;
+  center_name: string;
+  class_id?: string;
+  class_name?: string;
+  months: (number | null)[];
+  annual_rate: number | null;
+  yes: number;
+  possible: number;
+};
+
+export const getAnnualGoals = (year: number) =>
+  http.request<{ data: { classes: AnnualGoalRow[]; centers: AnnualGoalRow[] } }>(
+    "get", "/api/v1/teaching-goals/annual", { params: { year }, timeout: 60000 }
+  );
+
+export const exportAnnualGoals = (year: number) =>
+  http.request<Blob>("get", "/api/v1/teaching-goals/annual/export",
+    { params: { year }, responseType: "blob", timeout: 60000 });
+
+export const exportClassTeachingGoals = (classId: string) =>
+  http.request<Blob>("get", `/api/v1/classes/${encodeURIComponent(classId)}/teaching-goals/export`,
+    { responseType: "blob" });
+
+type GoalSummary = {
+  name: string;
+  members: number;
+  yes: number;
+  no: number;
+  unanswered: number;
+  achievement_rate: number | null;
+  response_rate: number | null;
+};
+
 export const getClassTeachingGoals = (classId: string) =>
   http.request<{ success: boolean; data: {
     roster_count: number;
+    class_name: string;
+    summary: GoalSummary;
+    groups: GoalSummary[];
     items: {
       code: string;
       stage: number;
