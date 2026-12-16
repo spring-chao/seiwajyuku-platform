@@ -249,7 +249,16 @@ def test_class_personal_export_scoped_details_and_per_member_summary(monkeypatch
             response = client.get(path)
             assert response.status_code == 200
             book = load_workbook(BytesIO(response.content))
-            assert book.sheetnames == ["班级与小组", "目标明细", "个人汇总", "个人明细"]
+            assert book.sheetnames == ["教学目标达成记录表", "班级与小组", "目标明细", "个人汇总", "个人明细"]
+            matrix = book.active
+            assert matrix["D4"].value == 1 and matrix["R4"].value == 11
+            assert matrix["S3"].value == "15项教学目标"
+            assert matrix.cell(matrix.max_row, 2).value == "班级落地率"
+            assert {matrix["D5"].value, matrix["D6"].value} == {1, None}
+            filled = next(c for c in matrix["D"][4:6] if c.value == 1)
+            assert filled.fill.fgColor.rgb.endswith("339966")
+            assert [matrix[f"D{i}"].value for i in (8, 9, 10)] == [1, 1, 0.5]
+            assert matrix["R10"].value == "—"
             summary = list(book["个人汇总"].values)[1:]
             details = list(book["个人明细"].values)[1:]
             assert len(summary) == 2 and len(details) == 4

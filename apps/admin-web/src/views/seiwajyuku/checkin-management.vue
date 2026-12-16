@@ -255,7 +255,7 @@ const sessionTimes = reactive<Record<string, string>>({});
 const sessionPrefixes = [
   { code: "MORNING", prefix: "morning", label: "上午" },
   { code: "AFTERNOON", prefix: "afternoon", label: "下午" },
-  { code: "KONPA", prefix: "konpa", label: "空巴时段（出席与计分记录）" }
+  { code: "KONPA", prefix: "konpa", label: "空巴签到（4 分）" }
 ];
 const manualVisible = ref(false);
 const rosterReconciliation = ref<EngineResult | null>(null);
@@ -440,25 +440,6 @@ async function switchSession(eventId: string) {
   await refreshDetail();
 }
 
-async function recordKonpaAttendance(row: any, choice: boolean) {
-  const review = konpaReviews.value[row.registration_id];
-  if (busy.value || !isKonpa.value || !review) return;
-  busy.value = true;
-  try {
-    await manageAttendance("konpa_attendance", {
-      event_id: activeEventId.value,
-      registration_id: row.registration_id,
-      expected_revision: review.revision,
-      choice
-    });
-    ElMessage.success(choice ? "已确认参加" : "已确认未参加");
-  } catch (e) {
-    ElMessage.error(messageOf(e));
-  } finally {
-    await refreshDetail();
-    busy.value = false;
-  }
-}
 async function reloadAfterMutation() {
   await loadEvents();
   await refreshDetail();
@@ -499,11 +480,10 @@ function setDateDefaults() {
   if (!editor.event_date) return;
   editor.checkin_start_at = `${editor.event_date}T00:00`;
   editor.checkin_end_at = `${editor.event_date}T23:59`;
-  sessionTimes.konpa_scheduled_start = `${editor.event_date}T18:00`;
-  sessionTimes.konpa_scheduled_end = `${editor.event_date}T20:30`;
   const defaults = {
     morning: ["07:30", "09:00", "10:30", "12:00"],
-    afternoon: ["12:10", "13:30", "15:00", "17:00"]
+    afternoon: ["12:10", "13:30", "15:00", "17:00"],
+    konpa: ["17:10", "18:00", "20:30", "20:30"]
   };
   for (const [prefix, times] of Object.entries(defaults)) {
     [
@@ -617,12 +597,6 @@ function organizationFields() {
 }
 function editorMetadata() {
   if (!editor.event_name.trim()) throw new Error("请填写活动名称");
-  if (editingId.value && currentEvent.value?.session_code === "KONPA") {
-    const { checkin_start_at, checkin_end_at, ...fields } = editor;
-    if (!fields.scheduled_start_at || fields.scheduled_start_at >= fields.scheduled_end_at)
-      throw new Error("空巴正式结束必须晚于正式开始");
-    return { ...fields, ...organizationFields() };
-  }
   if (!editor.event_date || !editor.checkin_start_at || !editor.checkin_end_at)
     throw new Error("请填写活动日期和签到时间");
   if (editor.checkin_start_at >= editor.checkin_end_at)
@@ -1401,13 +1375,13 @@ onUnmounted(() => {
               @click="switchSession(session.event_id)"
               >{{ sessionName(session) }}
               ·
-              {{ session.session_code === "KONPA" ? "出席确认" : checkinLabels[session.checkin_status] || "待核对" }}</el-button
+              {{ checkinLabels[session.checkin_status] || "待核对" }}</el-button
             >
           </div>
           <p v-if="currentEvent?.session_code === 'KONPA'" class="muted">
-            空巴出席由下午意向和后续核实确认。
+            空巴现场扫码签到计 4 分，下午意向仅用于统计。
           </p>
-          <p v-else class="muted">
+          <p class="muted">
             签到时间：{{
               timeLabel(currentEvent?.checkin_start_at)
             }}
@@ -1443,7 +1417,6 @@ onUnmounted(() => {
             <el-button
               v-if="
                 permission('manage') &&
-                currentEvent?.session_code !== 'KONPA' &&
                 currentEvent?.lifecycle_status !== 'CANCELLED'
               "
               :disabled="busy"
@@ -1455,7 +1428,7 @@ onUnmounted(() => {
               }}</el-button
             >
             <el-button
-              v-if="permission('code') && currentEvent?.session_code !== 'KONPA'"
+              v-if="permission('code')"
               :disabled="busy || currentEvent?.lifecycle_status === 'CANCELLED'"
               @click="openCode()"
               >场次专用码</el-button
@@ -1519,7 +1492,7 @@ onUnmounted(() => {
             <template v-else-if="konpaSummary">
               <div class="summary">
                 <el-statistic title="最新预计参加" :value="konpaSummary.estimated_count" suffix="人" />
-                <el-statistic title="已确认参加" :value="konpaSummary.confirmed_count" suffix="人" />
+                <el-statistic title="空巴实际签到" :value="konpaSummary.confirmed_count" suffix="人" />
                 <div v-for="counts in konpaIntentCounts" :key="counts.label">
                   <el-statistic :title="counts.label + ' · 选择参加'" :value="counts.attending" suffix="人" />
                   <div class="muted">不参加 {{ counts.absent }} 人 · 未选择 {{ counts.unanswered }} 人</div>
@@ -1731,32 +1704,17 @@ onUnmounted(() => {
                         ? 'info'
                         : 'warning'
                   "
-                  >{{ isKonpa && konpaReviews[row.registration_id]
-                    ? (konpaReviews[row.registration_id].status === "CONFIRMED" ? "参加"
-                      : konpaReviews[row.registration_id].status === "ABSENT" ? "未参加"
-                      : konpaReviews[row.registration_id].choice === true ? "参加（待确认）"
-                      : konpaReviews[row.registration_id].choice === false ? "未参加（待确认）" : "未选择")
-                    : rowStatus(row) }}</el-tag
+                  >{{ rowStatus(row) }}</el-tag
                 ></template
               ></el-table-column
             >
             <el-table-column
               v-if="permission('manage')"
               label="现场操作"
-              :min-width="isKonpa ? 160 : 110"
+              min-width="110"
               ><template #default="{ row }"
-                ><template v-if="isKonpa">
-                  <template v-if="permission('manage') && konpaReviews[row.registration_id]">
-                    <el-button size="small" type="success"
-                      :plain="konpaReviews[row.registration_id].choice !== true"
-                      :disabled="busy || detailLoading"
-                      @click="recordKonpaAttendance(row, true)">参加</el-button>
-                    <el-button size="small"
-                      :type="konpaReviews[row.registration_id].choice === false ? 'primary' : 'default'"
-                      :disabled="busy || detailLoading"
-                      @click="recordKonpaAttendance(row, false)">未参加</el-button>
-                  </template>
-                </template><template v-else-if="!checked(row)">
+                ><template v-if="isKonpa">{{ checked(row) ? "已签到" : "请现场扫码" }}</template>
+                <template v-else-if="!checked(row)">
                   <el-tooltip
                     v-if="permission('manage')"
                     :content="manualCheckinReason(currentEvent, row, busy)"
@@ -1884,9 +1842,7 @@ onUnmounted(() => {
           <h3>{{ session.session_name || session.name }}</h3>
           <el-form inline label-position="top">
             <el-form-item
-              v-for="[field, label] in meetingTimeFields.filter(([key]) =>
-                session.session_code !== 'KONPA' || key.startsWith('scheduled_')
-              )"
+              v-for="[field, label] in meetingTimeFields"
               :key="field"
               :label="label"
             >
@@ -1901,7 +1857,7 @@ onUnmounted(() => {
       </template>
       <template v-else-if="!editingId && editor.activity_type === 'class_meeting'">
         <el-alert
-          title="统一创建一场班级学习会，关联上午、下午签到与空巴出席记录。空巴时段用于出席统计、计分及确认截止时间；名单从所选班级读取。"
+          title="统一创建一场班级学习会，上午、下午、空巴分别扫码签到。空巴签到计 4 分，下午意向仅用于统计；名单从所选班级读取。"
           type="info"
           :closable="false"
           class="notice"
@@ -1922,15 +1878,12 @@ onUnmounted(() => {
           <h3>{{ session.label }}</h3>
           <el-form inline label-position="top"
             ><el-form-item
-              v-for="[key, label] in (session.code === 'KONPA' ? [
-                ['scheduled_start', '正式开始'],
-                ['scheduled_end', '正式结束']
-              ] : [
+              v-for="[key, label] in [
                 ['checkin_start', '签到开放'],
                 ['scheduled_start', '正式开始'],
                 ['checkin_end', '签到截止'],
                 ['scheduled_end', '正式结束']
-              ])"
+              ]"
               :key="key"
               :label="label"
               ><el-date-picker
@@ -1942,12 +1895,12 @@ onUnmounted(() => {
         </div>
       </template>
       <el-form v-else label-position="top" class="editor-grid"
-        ><el-form-item v-if="currentEvent?.session_code !== 'KONPA'" label="签到开放"
+        ><el-form-item label="签到开放"
           ><el-date-picker
             v-model="editor.checkin_start_at"
             type="datetime"
             value-format="YYYY-MM-DDTHH:mm" /></el-form-item
-        ><el-form-item v-if="currentEvent?.session_code !== 'KONPA'" label="签到截止"
+        ><el-form-item label="签到截止"
           ><el-date-picker
             v-model="editor.checkin_end_at"
             type="datetime"

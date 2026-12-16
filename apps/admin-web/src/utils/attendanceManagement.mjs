@@ -122,7 +122,7 @@ export function manualCheckinReason(event, row, busy = false, now = Date.now()) 
   if (event.lifecycle_status !== "CONFIRMED")
     return "请先确认活动，再进行人工签到";
   if (event.activity_type === "class_meeting" && event.session_code === "KONPA")
-    return "请通过空巴名单核实出席";
+    return "空巴请现场扫码签到";
   const cutoff = Date.parse(event.checkin_end_at || "");
   const scheduledEnd = Date.parse(event.scheduled_end_at || "");
   const end = Number.isFinite(scheduledEnd) ? Math.max(cutoff, scheduledEnd) : cutoff;

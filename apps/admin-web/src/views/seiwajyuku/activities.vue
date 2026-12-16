@@ -6,6 +6,7 @@ import { activityCenter, filterActivitySessions, groupActivitySessions } from "@
 import { chinaTimestampDate, chinaTime } from "@/utils/business-date";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useUserStoreHook } from "@/store/modules/user";
+import { manageAttendance } from "@/api/attendance-management";
 import { hasPerms } from "@/utils/auth";
 import {
   getAttendanceActivityRows,
@@ -90,6 +91,11 @@ const detailDisplayTitle = ref("");
 const downloadingRecords = ref(false);
 const detail = ref<AttendanceEventGroupDetail | null>(null);
 const detailRecords = ref<AttendanceRecord[]>([]);
+const konpaSession = computed(() => detail.value?.sessions.find(
+  item => ["KONPA", "KONPAI", "EVENING"].includes(String(item.session_code).toUpperCase())
+));
+const konpaIntent = ref<number | null>(null);
+const konpaCount = computed(() => detail.value?.group.konpa_onsite_count ?? konpaSession.value?.present_count);
 const savingAttendance = ref(false);
 const makeupVisible = ref(false);
 const makeupRecord = ref<AttendanceRecord | null>(null);
@@ -348,6 +354,7 @@ async function openActivityDetail(row: any) {
   detailVisible.value = true;
   detailLoading.value = true;
   detail.value = null;
+  konpaIntent.value = null;
   detailRecords.value = [];
   detailSessionId.value = 0;
   detailDisplayTitle.value = row.display_title || row.title || "未命名活动";
@@ -361,6 +368,14 @@ async function openActivityDetail(row: any) {
     const refreshed = detailResponse.data.group;
     rows.value = rows.value.map(item => item.id === refreshed.id ? { ...item, ...Object.fromEntries(Object.entries(refreshed).filter(([key]) => key.startsWith("overall_"))) } : item);
     detailRecords.value = recordsResponse.data;
+    const evening = konpaSession.value?.external_session_id;
+    if (refreshed.source_key === "signin" && evening && hasPerms("attendance:view")) {
+      void manageAttendance("konpa_list", { event_id: evening }).then(result => {
+        if (request === detailRequest && Array.isArray(result.rows)) {
+          konpaIntent.value = result.rows.filter(item => item.afternoon_choice === true).length;
+        }
+      }).catch(() => { /* Keep actual attendance visible if intentions are unavailable. */ });
+    }
   } catch {
     if (request === detailRequest) ElMessage.error("活动明细加载失败，请关闭后重试");
   } finally {
@@ -534,6 +549,13 @@ async function downloadDetailRecords() {
 
           <section class="detail-section">
             <el-alert v-if="isClassMeeting(detail.group.activity_type) && detail.group.overall_data_message" :title="detail.group.overall_data_message + ' 在册学长到场 ' + (detail.group.overall_member_present_count ?? '—') + ' 人，额外师资 ' + (detail.group.overall_staff_present_count ?? '—') + ' 人。'" type="info" :closable="false" style="margin-bottom:16px" />
+            <div v-if="isClassMeeting(detail.group.activity_type)" class="konpa-overview">
+              <strong>空巴签到 {{ konpaCount == null ? "待同步" : konpaCount + " 人" }}</strong>
+              <span v-if="konpaIntent !== null">下午预计参加 {{ konpaIntent }} 人</span>
+              <span>下午意向仅供统计，空巴现场扫码计 4 分，不计入班会整体参会率。</span>
+              <el-button v-if="konpaSession" size="small" @click="detailSessionId = konpaSession.id">查看空巴明细</el-button>
+              <span v-else>空巴场次明细待同步</span>
+            </div>
             <el-radio-group v-model="detailSessionId" class="session-switch" aria-label="查看扫码场次">
               <el-radio-button :value="0">全部场次</el-radio-button>
               <el-radio-button v-for="session in detail.sessions" :key="session.id" :value="session.id">
@@ -683,6 +705,8 @@ async function downloadDetailRecords() {
 .activity-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .activity-filters .el-select { width: 180px; }
 .activity-filters :deep(.el-date-editor) { max-width: 340px; }
+.konpa-overview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px; margin-bottom: 16px; background: var(--el-color-primary-light-9); border-radius: 8px; font-size: 14px; }
+.konpa-overview strong { color: var(--el-color-primary); }
 .session-switch { margin-bottom: 18px; }
 .summary {
   display: grid;

@@ -164,6 +164,20 @@ class AttendanceScoringTests(unittest.TestCase):
             )
         return record_id, member_id, effective_status, eligible
 
+    def test_konpa_real_scan_after_start_earns_four_but_absence_and_ineligible_earn_zero(self):
+        record_id, mid, _, _ = self._create_record("konpa-qr")
+        for source in ("QR", "WECHAT"):
+            with transaction() as conn:
+                execute(conn, "UPDATE attendance_records SET checkin_source=? WHERE id=?", (source, record_id))
+            for status, eligible, points in [("PRESENT", True, 4), ("ABSENT", True, 0), ("PRESENT", False, 0)]:
+                score = calculate_score(
+                    attendance_record_id=record_id, member_id=mid, session_code="KONPA",
+                    attendance_status=status, checked_at="2026-12-16T19:00:00+08:00",
+                    scheduled_start_at="2026-12-16T18:00:00+08:00", score_eligible=eligible,
+                )
+                self.assertEqual(score["final_points"], points)
+                self.assertFalse(score["is_late"])
+
     def test_member_code_is_resolved_and_unknown_member_keeps_source_status(self) -> None:
         _, member_id, status, eligible = self._create_record(
             "attendance-record-match"

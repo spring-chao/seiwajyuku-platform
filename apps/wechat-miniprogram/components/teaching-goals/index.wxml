@@ -7,11 +7,11 @@
       <view wx:if="{{prompting}}" class="goals-meta">第 {{progress}} 项，共 {{total}} 项</view>
       <progress wx:if="{{prompting}}" percent="{{progress * 100 / total}}" activeColor="#741f2b" stroke-width="4" />
       <view class="goals-question">{{question.question}}</view>
-      <view class="goals-meta">{{question.achieved === null ? '这项目标是否已完成？' : question.achieved ? '上次自评为已完成，请确认当前情况' : '上次自评为未完成，请确认当前情况'}}</view>
+      <view class="goals-meta">{{!selection ? '这项目标是否已完成？' : question.achieved ? '上次自评为已完成，请确认当前情况' : '上次自评为未完成，请确认当前情况'}}</view>
       <view wx:if="{{error}}" class="goals-error">{{error}}</view>
       <view class="goals-actions">
-        <button disabled="{{saving}}" data-decision="yes" bindtap="submit">已完成</button>
-        <button disabled="{{saving}}" data-decision="no" bindtap="submit">未完成</button>
+        <button class="{{selection === 'yes' ? 'goals-selected' : ''}}" disabled="{{saving}}" data-decision="yes" bindtap="submit">已完成</button>
+        <button class="{{selection === 'no' ? 'goals-selected' : ''}}" disabled="{{saving}}" data-decision="no" bindtap="submit">未完成</button>
       </view>
       <button wx:if="{{prompting}}" class="goals-link" disabled="{{saving}}" data-decision="later" bindtap="submit">跳过本项</button>
       <button wx:if="{{prompting}}" class="goals-link" disabled="{{saving}}" bindtap="close">稍后再填</button>

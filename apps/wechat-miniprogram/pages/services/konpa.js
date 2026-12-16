@@ -1,8 +1,8 @@
 const {request}=require('../../utils/request');
 const {beginPrivateRequest,hidePrivatePage,showPrivatePage}=require('../../utils/page-session');
 const STATUS_LABELS = {
- PENDING: '待确认', UNCONFIRMED: '未登记', REVIEWED: '已调整待确认',
- CONFIRMED: '已确认参加', ABSENT: '已确认未参加'
+ PENDING: '未签到', UNCONFIRMED: '未签到', REVIEWED: '未签到',
+ CONFIRMED: '已签到', ABSENT: '未签到'
 };
 
 const CONFIRMATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -40,21 +40,20 @@ function participantRows(rows) {
   const attendingNow = row.latest_choice === true;
   const isConfirmed = row.status === 'CONFIRMED';
   const choice = typeof row.latest_choice === 'boolean' ? row.latest_choice : null;
-  const section = attendingNow ? (isConfirmed ? '已确认参加' : '参加意向待确认')
+  const section = isConfirmed ? '已签到' : attendingNow ? '预计参加'
    : choice === false ? '选择不参加' : '未选择';
   const item = { ...row, attendingNow, section, statusLabel: STATUS_LABELS[row.status] || row.status,
    selectedYes: choice === true, selectedNo: choice === false,
    choiceLabel: choice === null ? '当前未选择' : choice ? '当前选择：参加' : '当前选择：不参加',
-   confirmLabel: row.choice ? '确认参加' : '确认不参加',
-   canConfirm: typeof row.choice === 'boolean' && !['CONFIRMED','ABSENT'].includes(row.status) };
-  if (!attendingNow) (choice === false ? declined : unselected).push(item);
-  else if (isConfirmed) confirmed.push(item);
+  };
+  if (isConfirmed) confirmed.push(item);
+  else if (!attendingNow) (choice === false ? declined : unselected).push(item);
   else pending.push(item);
  }
  return [...pending, ...confirmed, ...declined, ...unselected];
 }
 
-const empty=()=>({events:[],rows:[],eventId:'',busy:false,error:'',canManage:false,estimatedCount:0,confirmedCount:0,deadline:'',dinnerLocked:false,dinnerCount:0,dinnerAdded:0,dinnerRemoved:0});
+const empty=()=>({events:[],rows:[],eventId:'',busy:false,error:'',canManage:false,estimatedCount:0,confirmedCount:0,loaded:false,dinnerLocked:false,dinnerCount:0,dinnerAdded:0,dinnerRemoved:0});
 Page({
  data:empty(),
  onShow(){showPrivatePage(this);return this.loadEvents();},
@@ -65,7 +64,7 @@ Page({
   catch(e){if(current())this.setData({error:e.message||'名单暂时无法加载'});}
   finally{if(current())this.setData({busy:false});}
  },
- selectEvent(e){if(this.data.busy)return;this.setData({eventId:e.currentTarget.dataset.id,rows:[]});return this.refresh();},
+ selectEvent(e){if(this.data.busy)return;this.setData({...empty(),events:this.data.events,eventId:e.currentTarget.dataset.id});return this.refresh();},
  async refresh(){
   const current=beginPrivateRequest(this,'review');const eventId=this.data.eventId;
   if(!eventId)return;
@@ -75,7 +74,7 @@ Page({
     this.setData({rows:participantRows(data.rows || []),canManage:data.can_manage===true,
      estimatedCount:data.estimated_count,confirmedCount:data.confirmed_count,
      dinnerLocked:Boolean(data.dinner_locked_at),dinnerCount:data.dinner_locked_count,dinnerAdded:data.dinner_added,dinnerRemoved:data.dinner_removed,
-     deadline:new Date(Date.parse(data.auto_confirm_at)+8*60*60*1000).toISOString().slice(0,16).replace('T',' ')});}}
+     loaded:true});}}
   catch(e){if(current())this.setData({error:e.message||'名单暂时无法加载'});}
   finally{if(current())this.setData({busy:false});}
  },
@@ -90,8 +89,7 @@ Page({
   if(this.data.busy)return;
   const row=this.data.rows.find(r=>r.registration_id===e.currentTarget.dataset.id);if(!row)return;
   const action=e.currentTarget.dataset.action;
-  if(action==='set' ? (!this.data.canManage && !row.can_set_intent)
-   : action!=='confirm' || !this.data.canManage || !row.canConfirm)return;
+  if(action!=='set' || !row.can_set_intent)return;
   const payload={registration_id:row.registration_id,expected_revision:row.revision};
   if(action==='set')payload.choice=e.currentTarget.dataset.choice==='yes';
   const current=beginPrivateRequest(this,'update');const eventId=this.data.eventId;
