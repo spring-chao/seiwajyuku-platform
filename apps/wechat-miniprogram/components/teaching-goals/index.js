@@ -1,9 +1,14 @@
 const { request } = require("../../utils/request");
 const endpoint = "/api/v1/wechat/teaching-goals";
 
+function progressFor(items) {
+  const completed = items.filter(item => item.achieved === true).length;
+  return { items, completed, incomplete: items.length - completed };
+}
+
 Component({
   properties: { automatic: Boolean },
-  data: { prompting: false, items: [], panelOpen: false, question: null, progress: 0, total: 0, loading: false, saving: false, error: "" },
+  data: { prompting: false, items: [], completed: 0, incomplete: 0, panelOpen: false, question: null, progress: 0, total: 0, loading: false, saving: false, error: "" },
   lifetimes: {
     attached() {
       if (this.properties.automatic) this.loadGoals();
@@ -30,7 +35,7 @@ Component({
         const response = await request(endpoint, { auth: true });
         if (this.inactive || attempt !== this.attempt) return;
         const items = response.data || [];
-        this.setData({ items });
+        this.setData(progressFor(items));
         if (automatic) {
           this.queue = items.filter(item => item.prompt);
           const first = this.queue[0];
@@ -82,7 +87,7 @@ Component({
           const items = this.data.items.map(item =>
             item.key === question.key ? { ...item, achieved: decision === "yes" } : item
           );
-          this.setData({ items, question: null });
+          this.setData({ ...progressFor(items), question: null });
         }
       } catch {
         if (!this.inactive) this.setData({ error: "暂时无法保存，请重试。" });

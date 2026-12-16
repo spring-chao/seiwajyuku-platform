@@ -147,7 +147,7 @@ def get_class_goal_report(user_id: int, class_id: str) -> dict:
         return _class_report(connection, class_id, _now_for_database(connection))
 
 
-def _class_report(connection, class_id, now):
+def _class_report(connection, class_id, now, *, include_members=False):
     roster = group_roster(connection, class_id=class_id, include_ungrouped=True)
     roster_ids = {row["member_id"] for row in roster}
     binding, cycle = _progress(connection, class_id, now)
@@ -196,16 +196,58 @@ def _class_report(connection, class_id, now):
         group.update(unanswered=possible - answered,
                      achievement_rate=group["yes"] / possible if possible else None,
                      response_rate=answered / possible if possible else None)
-    return {"roster_count": total, "items": items, "summary": summary,
+    report = {"roster_count": total, "items": items, "summary": summary,
             "groups": sorted(groups.values(), key=lambda group: group["name"]),
             "class_name": _safe_text(roster[0]["class_name"]) if roster else ""}
 
+    if include_members:
+        answers = {(r["member_id"], r["goal_code"]): bool(r["achieved"]) for r in rows}
+        report["people"] = [
+            ([_safe_text(m["class_name"]), _safe_text(m["group_name"] or "未分组"),
+              _safe_text(m["member_code"]), _safe_text(m["name"])],
+             [answers.get((m["member_id"], item["code"])) for item in items])
+            for m in roster
+        ]
+    return report
 
-def export_class_goals(user_id: int, class_id: str) -> bytes:
-    allowed = accessible_org_ids(user_id, "exports:normal")
-    if allowed is not None and class_id not in allowed:
-        raise PermissionError("无权导出该班级")
-    report = get_class_goal_report(user_id, class_id)
+
+def _personal_sheets(book, report):
+    identity = ["班级", "小组", "学员编号", "学员姓名"]
+    summary, details = [], []
+    for person, answers in report["people"]:
+        yes, no = answers.count(True), answers.count(False)
+        total = len(answers)
+        summary.append([*person, total, yes, no, total - yes - no,
+                        yes / total if total else None, (yes + no) / total if total else None])
+        for goal, answer in zip(report["items"], answers):
+            status = "未填写" if answer is None else "已完成" if answer else "未完成"
+            details.append([*person, (goal["stage"] - 1) // 12 + 1, goal["stage"], goal["question"], status])
+    sheet = _sheet(book, "个人汇总", [*identity, "应评项数", "已完成", "未完成（已评）", "未填写",
+                                    "达成率", "填报率"], summary)
+    sheet.freeze_panes = "E2"
+    for row in sheet.iter_rows(min_row=2, min_col=9, max_col=10):
+        for cell in row:
+            cell.number_format = "0.0%"
+    detail = _sheet(book, "个人明细", [*identity, "学年", "学习阶段", "教学目标", "自评结果"], details)
+    detail.freeze_panes = "E2"
+    detail.column_dimensions["G"].width = 72
+    wrap = Alignment(wrap_text=True, vertical="center")
+    for row in detail.iter_rows(min_row=2, min_col=7, max_col=7):
+        row[0].alignment = wrap
+        detail.row_dimensions[row[0].row].height = 44
+
+
+def export_class_goals(user_id: int, class_id: str, *, include_members=False) -> bytes:
+    permissions = ["plans:read", "exports:normal"]
+    if include_members:
+        permissions.append("members:read")
+    for permission in permissions:
+        allowed = accessible_org_ids(user_id, permission)
+        if allowed is not None and class_id not in allowed:
+            raise PermissionError("无权导出该班级")
+    with transaction() as connection:
+        report = _class_report(connection, class_id, _now_for_database(connection),
+                               include_members=include_members)
     book = Workbook()
     book.remove(book.active)
     labels = ["已达成", "未达成", "未填写", "达成率", "填报率"]
@@ -225,12 +267,15 @@ def export_class_goals(user_id: int, class_id: str) -> bytes:
                 sheet.row_dimensions[row[2].row].height = 44
             for cell in row[-2:]:
                 cell.number_format = "0.0%"
+    if include_members:
+        _personal_sheets(book, report)
     stream = BytesIO()
     book.save(stream)
     with transaction() as connection:
         write_audit(connection, actor_user_id=user_id, action="learning.teaching_goals.export",
                     resource_type="teaching_goals", org_unit_id=class_id,
-                    after={"items": len(report["items"]), "members": report["roster_count"]})
+                    after={"items": len(report["items"]), "members": report["roster_count"],
+                           "include_members": include_members})
     return stream.getvalue()
 
 

@@ -21,16 +21,17 @@ const annualLoading = ref(false);
 const annualError = ref(false);
 const visibleRows = computed(() => (annual.value?.[scope.value] || [])
   .filter(row => !center.value || row.center_id === center.value));
-const downloadReport = async (annualFile: boolean) => {
+const canExportPeople = computed(() => hasPerms("exports:normal") && hasPerms("members:read"));
+const downloadReport = async (annualFile: boolean, classId = props.classId, className = report.value?.class_name) => {
   if (exporting.value) return;
-  const name = annualFile ? reportYear.value + "年班级及分中心" : report.value?.class_name || "";
+  const name = annualFile ? reportYear.value + "年班级及分中心" : className || "";
   exporting.value = true;
   try {
-    const blob = annualFile ? await exportAnnualGoals(reportYear.value) : await exportClassTeachingGoals(props.classId);
+    const blob = annualFile ? await exportAnnualGoals(reportYear.value) : await exportClassTeachingGoals(classId, canExportPeople.value);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = name + "教学目标达成统计.xlsx";
+    link.download = name + (annualFile ? "教学目标达成统计.xlsx" : "当前教学目标自评.xlsx");
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {
@@ -124,7 +125,7 @@ watch([() => props.classId, refresh], async ([classId], _, onCleanup) => {
       </el-select>
       <el-button :disabled="loading || busy" @click="refresh++">刷新统计</el-button>
       <el-button v-if="hasPerms('exports:normal')" type="primary" :loading="exporting"
-        :disabled="!annual" @click="downloadReport(true)">导出授权范围年度表</el-button>
+        :disabled="!annual" @click="downloadReport(true)">导出年度汇总</el-button>
     </div>
     <el-alert v-if="annualError" type="error" :closable="false" title="年度统计加载失败，请刷新重试" />
     <el-table v-else v-loading="annualLoading" :data="visibleRows" class="group-report" max-height="460"
@@ -139,12 +140,21 @@ watch([() => props.classId, refresh], async ([classId], _, onCleanup) => {
       </el-table-column>
       <el-table-column prop="yes" label="累计达成项" width="112" />
       <el-table-column prop="possible" label="累计应评项" width="112" />
+      <el-table-column v-if="scope === 'classes' && canExportPeople" label="当前自评" fixed="right" width="136">
+        <template #default="{ row }">
+          <el-button link type="primary" :disabled="exporting" @click="downloadReport(false, row.class_id, row.class_name)">
+            导出明细和汇总
+          </el-button>
+        </template>
+      </el-table-column>
     </el-table>
     <p>当月实时统计，往月取该月最后一次填报或导入后的班级结果。无记录显示「—」。分中心和年度达成率按累计达成项数除以累计应评项数计算，仅统计有记录的班级和月份。</p>
     <div class="report-toolbar">
       <strong>{{ report?.class_name }} · 当前自评明细</strong>
       <el-button v-if="hasPerms('exports:normal')" :loading="exporting"
-        :disabled="!report || !report.items.length" @click="downloadReport(false)">导出本班统计</el-button>
+        :disabled="!report || !report.items.length" @click="downloadReport(false)">
+        {{ canExportPeople ? '导出本班个人明细和汇总' : '导出本班统计' }}
+      </el-button>
     </div>
     <fieldset v-if="hasPerms('plans:period_write')" :disabled="busy" class="import-box">
       <legend>导入本班达成记录</legend>

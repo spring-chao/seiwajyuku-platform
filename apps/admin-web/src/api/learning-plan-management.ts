@@ -196,9 +196,9 @@ export const exportAnnualGoals = (year: number) =>
   http.request<Blob>("get", "/api/v1/teaching-goals/annual/export",
     { params: { year }, responseType: "blob", timeout: 60000 });
 
-export const exportClassTeachingGoals = (classId: string) =>
+export const exportClassTeachingGoals = (classId: string, includeMembers = false) =>
   http.request<Blob>("get", `/api/v1/classes/${encodeURIComponent(classId)}/teaching-goals/export`,
-    { responseType: "blob" });
+    { params: { include_members: includeMembers }, responseType: "blob", timeout: 60000 });
 
 type GoalSummary = {
   name: string;

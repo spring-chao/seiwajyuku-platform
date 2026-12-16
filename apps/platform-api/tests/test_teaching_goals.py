@@ -226,3 +226,40 @@ def test_annual_class_center_history_weighted_and_scoped(monkeypatch):
     monkeypatch.setattr(teaching_goals, "accessible_org_ids", lambda user, perm: set())
     with pytest.raises(PermissionError):
         teaching_goals.annual_goal_excel(admin, 2026)
+
+
+def test_class_personal_export_scoped_details_and_per_member_summary(monkeypatch):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from app.api.auth import current_user
+
+    fixture = _seed_group_leader_fixture()
+    cid = fixture["class_id"]
+    admin = fetch_one("SELECT id FROM app_users WHERE username='admin'")["id"]
+    first = teaching_goals.get_member_goals(fixture["member_id"])[0]
+    for mid, decision in [(fixture["member_id"], "yes"), (fixture["other_member_id"], "no")]:
+        teaching_goals.save_member_goal(mid, first["binding_id"], first["code"], decision)
+    report = teaching_goals.get_class_goal_report(admin, cid)
+    assert "people" not in report
+    path = f"/api/v1/classes/{cid}/teaching-goals/export?include_members=true"
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
+        app.dependency_overrides[current_user] = lambda: {"id": admin, "permissions": ["exports:normal"]}
+        try:
+            response = client.get(path)
+            assert response.status_code == 200
+            book = load_workbook(BytesIO(response.content))
+            assert book.sheetnames == ["班级与小组", "目标明细", "个人汇总", "个人明细"]
+            summary = list(book["个人汇总"].values)[1:]
+            details = list(book["个人明细"].values)[1:]
+            assert len(summary) == 2 and len(details) == 4
+            assert sorted(r[4:] for r in summary) == [(2, 0, 1, 1, 0, 0.5), (2, 1, 0, 1, 0.5, 0.5)]
+            assert sorted(r[-1] for r in details) == sorted(["已完成", "未完成", "未填写", "未填写"])
+            assert {r[3] for r in summary} == {"V1.2组长", "V1.2跨组学长"}
+            assert all("手机" not in str(c.value) for sheet in book for c in sheet[1])
+            for denied in ("members:read", "plans:read", "exports:normal"):
+                monkeypatch.setattr(teaching_goals, "accessible_org_ids",
+                                    lambda actor, perm: {"other"} if perm == denied else {cid})
+                assert client.get(path).status_code == 403
+        finally:
+            app.dependency_overrides.pop(current_user, None)
