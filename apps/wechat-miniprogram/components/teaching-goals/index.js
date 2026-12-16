@@ -8,7 +8,7 @@ function progressFor(items) {
 
 Component({
   properties: { automatic: Boolean },
-  data: { prompting: false, items: [], completed: 0, incomplete: 0, panelOpen: false, question: null, progress: 0, total: 0, loading: false, saving: false, error: "" },
+  data: { prompting: false, items: [], completed: 0, incomplete: 0, panelOpen: false, question: null, selection: "", progress: 0, total: 0, loading: false, saving: false, error: "" },
   lifetimes: {
     attached() {
       if (this.properties.automatic) this.loadGoals();
@@ -59,11 +59,11 @@ Component({
     },
     nextQuestion() {
       const question = this.queue.shift() || null;
-      this.setData({ question, progress: question ? this.data.progress + 1 : 0 });
+      this.setData({ question, selection: "", progress: question ? this.data.progress + 1 : 0 });
     },
     editGoal(event) {
       const question = this.data.items.find(item => item.key === event.currentTarget.dataset.key);
-      if (question) this.setData({ question, error: "" });
+      if (question) this.setData({ question, error: "", selection: question.achieved === true ? "yes" : question.achieved === false ? "no" : "" });
     },
     close() {
       if (this.data.saving) return;

@@ -70,6 +70,7 @@ def test_live_export_fills_formal_groups_and_deduplicates_daytime_attendees():
         assert data["rows"][0]["class_group_participation_rate"] == 1
         assert [payload["event_id"] for operation, payload in calls if operation == "export"] == ["morning"]
         assert data["class_statistics"]["present_count"] == 2
+        assert data["konpa_onsite_count"] == 1
         assert data["class_statistics"]["roster_count"] == 3
         assert data["class_statistics"]["participation_rate"] == round(2 / 3, 6)
         view_headers, _ = _operator({"attendance:view"}, f["class_id"])

@@ -155,6 +155,8 @@ def attach_live_class_activity_overall(row: dict, *, user: dict, sessions=None) 
                 or str(total.get("event_date"))[:10] != str(row.get("event_date"))[:10]):
             row["overall_data_message"] = "实时场次或班级关联待核对，当前展示已同步快照。"
             return
+        if "konpa_onsite_count" in result:
+            row["konpa_onsite_count"] = result["konpa_onsite_count"]
         if sessions is not None:
             by_source = {item['event_id']:item for item in result.get('class_session_statistics',[])}
             for item in sessions:

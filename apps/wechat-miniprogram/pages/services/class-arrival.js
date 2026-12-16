@@ -63,7 +63,7 @@ Page({
       let choice;
       if (row.self && event.konpa_choice_required) {
         const selected = await new Promise(resolve => wx.showActionSheet({
-          itemList: ["参加空巴并确认到场", "不参加空巴并确认到场"],
+          itemList: ["确认到场，预计参加空巴（仅统计）", "确认到场，预计不参加空巴"],
           success: selection => resolve(selection.tapIndex === 0),
           fail: () => resolve(undefined)
         }));

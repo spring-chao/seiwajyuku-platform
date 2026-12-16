@@ -1144,6 +1144,7 @@ export type AttendanceEventGroup = {
   overall_member_participation_rate?: number | null;
   overall_data_source?: string;
   overall_data_message?: string;
+  konpa_onsite_count?: number;
   overall_identified_count?: number;
   overall_unresolved_record_count?: number;
   registration_count?: number | null;
@@ -1188,6 +1189,7 @@ export const deleteAttendanceEventGroup = (id: number, expectedTitle: string) =>
   );
 
 export type AttendanceSession = {
+  external_session_id?: string | null;
   registration_count?: number | null;
   registration_count_status?: string;
   id: number;

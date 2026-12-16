@@ -116,6 +116,11 @@ def scoped_participation_statistics(*, event_id, allowed, read):
             result["group_statistics_message"] = "班会场次名单尚未完整返回，参会率待核对。"
             return result
         _hydrate(rows, session_id)
+        if session_id not in sessions and str(source_event.get("session_code", "")).upper() in {"KONPA", "EVENING"}:
+            result["konpa_onsite_count"] = sum(
+                1 for r in rows if (r.get("checked") is True or r.get("checked_at") or r.get("sign_time"))
+                and not r.get("is_team") and not r.get("team_id") and r.get("attendance_role") not in TEAM_ROLES
+            )
         session_facts[session_id] = rows
         if session_id in sessions:
             facts.extend(rows)

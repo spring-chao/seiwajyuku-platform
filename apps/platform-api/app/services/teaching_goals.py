@@ -202,6 +202,7 @@ def _class_report(connection, class_id, now, *, include_members=False):
 
     if include_members:
         answers = {(r["member_id"], r["goal_code"]): bool(r["achieved"]) for r in rows}
+        report.update(cycle=cycle, month=_month(now))
         report["people"] = [
             ([_safe_text(m["class_name"]), _safe_text(m["group_name"] or "未分组"),
               _safe_text(m["member_code"]), _safe_text(m["name"])],
@@ -268,6 +269,8 @@ def export_class_goals(user_id: int, class_id: str, *, include_members=False) ->
             for cell in row[-2:]:
                 cell.number_format = "0.0%"
     if include_members:
+        from app.services.teaching_goal_matrix import add_goal_matrices
+        add_goal_matrices(book, report)
         _personal_sheets(book, report)
     stream = BytesIO()
     book.save(stream)

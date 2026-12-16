@@ -34,8 +34,8 @@
 .goals-question { font-size: 32rpx; line-height: 1.55; margin: 30rpx 0; }
 .goals-error { color: #9c263a; font-size: 26rpx; margin: 14rpx 0; }
 .goals-actions { display: flex; gap: 16rpx; }
-.goals-actions button { flex: 1; padding: 0; min-width: 0; background: #f6eaed; color: #741f2b; }
-.goals-actions button:first-child { background: #741f2b; color: #fff; }
+.goals-actions button { flex: 1; padding: 0; min-width: 0; line-height: 84rpx; font-size: 30rpx; background: #f6eaed; color: #741f2b; }
+.goals-actions button.goals-selected { background: #741f2b; color: #fff; }
 .goals-link { margin-top: 12rpx; background: #fff; color: #6a5357; font-size: 27rpx; }
 .goals-link::after, .goals-update::after { border: 0; }
 .goals-summary, .goals-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8rpx; font-size: 26rpx; }

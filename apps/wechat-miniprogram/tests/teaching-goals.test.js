@@ -122,3 +122,19 @@ test("anniversary list excludes overdue and future people from the pending count
   page.onHide();
   assert.equal(page.data.showUpcoming, false);
 });
+
+test("automatic questions stay neutral, manual updates reflect only saved answers", async () => {
+  const items = [null, true, false].map((achieved, key) => ({ key, achieved, prompt: true }));
+  const component = createComponent(async () => ({ data: items }));
+  await component.loadGoals();
+  for (const item of items) {
+    assert.equal(component.data.selection, "");
+    component.nextQuestion();
+  }
+  await component.loadGoals(true);
+  for (const item of items) {
+    component.editGoal({ currentTarget: { dataset: { key: item.key } } });
+    assert.equal(component.data.selection, ["", "yes", "no"][item.key]);
+    component.close();
+  }
+});
