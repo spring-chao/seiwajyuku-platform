@@ -99,6 +99,16 @@ export default [
         }
       },
       {
+        path: "/operations/reflections",
+        name: "ReflectionLibrary",
+        component: () => import("@/views/seiwajyuku/reflections.vue"),
+        meta: {
+          title: "优秀检视集",
+          icon: "ep/collection",
+          auths: ["plans:credit_activity_fact_manage"]
+        }
+      },
+      {
         path: "/operations/learning-plan-review",
         name: "LearningPlanReview",
         component: () => import("@/views/seiwajyuku/learning-plan-review.vue"),

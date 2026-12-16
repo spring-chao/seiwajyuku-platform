@@ -189,6 +189,7 @@ jobs:
         run: >-
           python -m pytest apps/platform-api/tests/test_study_meeting_evidence.py
           apps/platform-api/tests/test_teaching_goals.py
+          apps/platform-api/tests/test_reflections.py
           apps/platform-api/tests/test_study_meeting_content_submission.py
           apps/platform-api/tests/test_business_time.py
           apps/platform-api/tests/test_member_care_actions.py
@@ -233,6 +234,24 @@ jobs:
         env:
           CREDIT_MIGRATION_ISOLATED_MYSQL: "1"
           CREDIT_MIGRATION_ISOLATED_ROOT_PASSWORD: ci-b21-root
+      - name: Verify 0078 refuses populated rollback and restores empty schema
+        run: |
+          container="${{ job.services.mysql.id }}"
+          db=seiwajyuku_b21_test
+          run_sql() { docker exec -i "$container" mysql -uroot -pci-b21-root "$db" "$@"; }
+          count="$(run_sql -N -e 'SELECT COUNT(*) FROM excellent_reflections')"
+          test "$count" -ge 2
+          if run_sql < migrations/rollback/mysql/0078_reflection_library.down.sql; then
+            echo "Unexpected downgrade with reflection records"
+            exit 1
+          fi
+          test "$(run_sql -N -e 'SELECT COUNT(*) FROM excellent_reflections')" = "$count"
+          run_sql -e 'DELETE FROM excellent_reflections'
+          run_sql < migrations/rollback/mysql/0078_reflection_library.down.sql
+          test "$(run_sql -N -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0078_reflection_library.sql'")" = 0
+          run_sql < migrations/mysql/0078_reflection_library.sql
+          run_sql < migrations/mysql/0078_reflection_library.sql
+          run_sql -e "INSERT INTO schema_migrations(version,applied_at) VALUES ('0078_reflection_library.sql',UTC_TIMESTAMP())"
       - name: Verify 0042 guarded rollback on disposable test data
         run: |
           if docker exec -i "${{ job.services.mysql.id }}" mysql -uroot -pci-b21-root seiwajyuku_b21_test < migrations/rollback/mysql/0042_study_meeting_attendee_correction.down.sql; then
