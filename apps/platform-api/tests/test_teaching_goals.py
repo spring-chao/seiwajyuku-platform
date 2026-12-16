@@ -20,7 +20,7 @@ def _set_stage(fixture, stage):
 def test_backfill_queue_and_monthly_deferral(monkeypatch):
     fixture = _seed_group_leader_fixture()
     member_id = fixture["member_id"]
-    monkeypatch.setattr(teaching_goals, "_reminder_month", lambda: "2026-12")
+    current = teaching_goals._reminder_month()
     first = teaching_goals.get_member_goals(member_id)
     assert [item["code"] for item in first if item["prompt"]] == ["life-purpose", "happiness-action"]
     binding_id = first[0]["binding_id"]
@@ -38,8 +38,9 @@ def test_backfill_queue_and_monthly_deferral(monkeypatch):
         return [item["code"] for item in teaching_goals.get_member_goals(member_id) if item["prompt"]]
 
     assert pending() == ["right-judgment", "management-reading", "meeting-learning"]
-    monkeypatch.setattr(teaching_goals, "_reminder_month", lambda: "2027-01")
-    assert pending() == ["life-purpose", "right-judgment", "management-reading", "meeting-learning"]
+    next_month = "2027-01" if current != "2027-01" else "2027-02"
+    monkeypatch.setattr(teaching_goals, "_reminder_month", lambda: next_month)
+    assert pending() == ["life-purpose", "happiness-action", "right-judgment", "management-reading", "meeting-learning"]
     _set_stage(fixture, 12)
     assert len(teaching_goals.get_member_goals(member_id)) == 15
     _set_stage(fixture, 13)
@@ -150,3 +151,78 @@ def test_class_import_preview_conflict_and_atomic_apply():
     binding = teaching_goals.get_member_goals(member)[0]["binding_id"]
     teaching_goals.save_member_goal(member, binding, "life-purpose", "no")
     assert import_goals(admin, class_id, 1, data)["error_count"] == 1
+
+
+def test_reminder_month_follows_shanghai():
+    assert teaching_goals._month("2028-02-14T16:00:00Z") == "2028-02"
+    assert teaching_goals._month("2028-02-29T15:59:59Z") == "2028-02"
+    assert teaching_goals._month("2028-02-29T16:00:00Z") == "2028-03"
+
+
+def test_goal_excel_matches_class_and_group_statistics(monkeypatch):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    fixture = _seed_group_leader_fixture()
+    class_id = fixture["class_id"]
+    admin = fetch_one("SELECT id FROM app_users WHERE username='admin'")["id"]
+    goal = teaching_goals.get_member_goals(fixture["member_id"])[0]
+    teaching_goals.save_member_goal(fixture["member_id"], goal["binding_id"], goal["code"], "yes")
+    report = teaching_goals.get_class_goal_report(admin, class_id)
+    assert report["summary"]["achievement_rate"] == 0.25
+    assert sum(row["unanswered"] for row in report["groups"]) == 3
+    book = load_workbook(BytesIO(teaching_goals.export_class_goals(admin, class_id)))
+    assert book.active["G2"].value == 0.25
+    assert book["目标明细"]["G2"].value == 0.5
+    assert book["目标明细"]["G2"].number_format == "0.0%"
+    assert fetch_one("SELECT id FROM audit_logs WHERE action='learning.teaching_goals.export' AND org_unit_id=?",
+                     (class_id,))
+    for denied in ("plans:read", "exports:normal"):
+        monkeypatch.setattr(teaching_goals, "accessible_org_ids",
+                            lambda actor, permission: {"other"} if permission == denied else None)
+        with pytest.raises(PermissionError):
+            teaching_goals.export_class_goals(admin, class_id)
+
+
+def test_annual_class_center_history_weighted_and_scoped(monkeypatch):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from app.services.audit import write_audit
+
+    fixture = _seed_group_leader_fixture()
+    cid = fixture["class_id"]
+    with transaction() as c:
+        parent = execute(c, "SELECT parent_id FROM org_units WHERE id=?", (cid,)).fetchone()["parent_id"]
+        other = execute(c, "SELECT id FROM org_units WHERE parent_id=? AND id<>?", (parent, cid)).fetchone()["id"]
+    admin = fetch_one("SELECT id FROM app_users WHERE username='admin'")["id"]
+    monkeypatch.setattr(teaching_goals, "accessible_org_ids", lambda user, perm: {cid, other})
+    clock = ["2026-01-02T01:00:00+00:00"]
+    monkeypatch.setattr(teaching_goals, "_now_for_database", lambda c: clock[0])
+    member = fixture["member_id"]
+    goal = teaching_goals.get_member_goals(member)[0]
+    for decision in ("no", "yes"):
+        teaching_goals.save_member_goal(member, goal["binding_id"], goal["code"], decision)
+    with transaction() as c:
+        write_audit(c, actor_user_id=admin, action=teaching_goals.PROGRESS_ACTION,
+                    resource_type="teaching_goal_month", resource_id="2026-01",
+                    org_unit_id=other, after={"yes": 6, "possible": 6})
+    clock[0] = "2026-02-02T01:00:00+00:00"
+    teaching_goals.save_member_goal(member, goal["binding_id"], goal["code"], "no")
+    report = teaching_goals.annual_goal_report(admin, 2026)
+    row = next(row for row in report["classes"] if row["class_id"] == cid)
+    assert row["months"] == [0.25, 0] + [None] * 10
+    assert row["annual_rate"] == 1 / 8
+    assert len(report["centers"]) == 1
+    assert report["centers"][0]["months"][0] == 0.7
+    assert report["centers"][0]["annual_rate"] == 7 / 14
+    monkeypatch.setattr(teaching_goals, "accessible_org_ids",
+                        lambda user, perm: {cid} if perm == "exports:normal" else {cid, other})
+    book = load_workbook(BytesIO(teaching_goals.annual_goal_excel(admin, 2026)))
+    assert book["2026年班级达成率"].max_row == 2
+    assert book.active["C2"].value == 0.25
+    assert book.active["D2"].value == 0
+    assert book.active["E2"].value is None
+    assert book.active["O2"].value == 1 / 8
+    monkeypatch.setattr(teaching_goals, "accessible_org_ids", lambda user, perm: set())
+    with pytest.raises(PermissionError):
+        teaching_goals.annual_goal_excel(admin, 2026)

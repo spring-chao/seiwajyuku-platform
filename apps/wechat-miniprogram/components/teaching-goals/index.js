@@ -3,7 +3,7 @@ const endpoint = "/api/v1/wechat/teaching-goals";
 
 Component({
   properties: { automatic: Boolean },
-  data: { items: [], panelOpen: false, question: null, progress: 0, total: 0, loading: false, saving: false, error: "" },
+  data: { prompting: false, items: [], panelOpen: false, question: null, progress: 0, total: 0, loading: false, saving: false, error: "" },
   lifetimes: {
     attached() {
       if (this.properties.automatic) this.loadGoals();
@@ -14,28 +14,42 @@ Component({
   },
   pageLifetimes: {
     show() {
-      if (this.properties.automatic && !this.data.question) this.loadGoals();
+      if (this.properties.automatic && !this.data.question && !this.data.panelOpen) this.loadGoals();
     }
   },
   methods: {
-    async loadGoals() {
-      if (this.data.loading) return;
-      const automatic = this.properties.automatic;
-      this.setData({ loading: true, error: "", panelOpen: !automatic });
+    openList() {
+      this.loadGoals(true);
+    },
+    async loadGoals(manual = false) {
+      if (this.data.loading && !manual) return;
+      const automatic = this.properties.automatic && !manual;
+      const attempt = this.attempt = (this.attempt || 0) + 1;
+      this.setData({ loading: true, error: "", panelOpen: !automatic, prompting: automatic, question: null });
       try {
         const response = await request(endpoint, { auth: true });
-        if (this.inactive) return;
+        if (this.inactive || attempt !== this.attempt) return;
         const items = response.data || [];
         this.setData({ items });
         if (automatic) {
           this.queue = items.filter(item => item.prompt);
+          const first = this.queue[0];
+          if (first && first.reminder_key) {
+            const key = "teaching-goals:" + first.reminder_key;
+            try {
+              if (wx.getStorageSync(key) === first.reminder_slot) return;
+              wx.setStorageSync(key, first.reminder_slot);
+            } catch {
+              // Keep self-assessment accessible even if device storage is full.
+            }
+          }
           this.setData({ total: this.queue.length, progress: 0 });
           this.nextQuestion();
         }
       } catch {
-        if (!this.inactive && !automatic) this.setData({ error: "教学目标暂时无法加载，请重试。" });
+        if (!this.inactive && attempt === this.attempt && !automatic) this.setData({ error: "教学目标暂时无法加载，请重试。" });
       } finally {
-        if (!this.inactive) this.setData({ loading: false });
+        if (!this.inactive && attempt === this.attempt) this.setData({ loading: false });
       }
     },
     nextQuestion() {
@@ -48,7 +62,8 @@ Component({
     },
     close() {
       if (this.data.saving) return;
-      this.setData({ question: null, panelOpen: Boolean(this.data.question), error: "" });
+      this.attempt = (this.attempt || 0) + 1;
+      this.setData({ question: null, panelOpen: !this.data.prompting && Boolean(this.data.question), loading: false, error: "" });
     },
     async submit(event) {
       const { question, saving } = this.data;
@@ -61,7 +76,7 @@ Component({
           data: { binding_id: question.binding_id, code: question.code, decision }
         });
         if (this.inactive) return;
-        if (this.properties.automatic) {
+        if (this.data.prompting) {
           this.nextQuestion();
         } else {
           const items = this.data.items.map(item =>

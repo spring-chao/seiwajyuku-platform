@@ -7,9 +7,10 @@ const componentSource = readFileSync(
   require.resolve("../components/teaching-goals/index.js"), "utf8"
 );
 
-function createComponent(request) {
+function createComponent(request, wx = {}) {
   let definition;
   vm.runInNewContext(componentSource, {
+    wx,
     Component: options => { definition = options; },
     require: () => ({ request })
   });
@@ -62,4 +63,54 @@ test("failed saves keep the current question available for retry", async () => {
   assert.equal(component.data.question.code, "old-question");
   assert.equal(component.data.saving, false);
   assert.match(component.data.error, /重试/);
+});
+
+
+test("monthly automatic reminder is separate from manual self-assessment", async () => {
+  const storage = new Map();
+  const wx = { getStorageSync: key => storage.get(key), setStorageSync: (key, v) => storage.set(key, v) };
+  const item = { key: "g", prompt: true, reminder_key: "member", reminder_slot: "2026-12" };
+  const request = async () => ({ data: [item] });
+  const first = createComponent(request, wx);
+  await first.loadGoals();
+  assert.equal(first.data.question.key, "g");
+  first.close();
+  assert.equal(first.data.panelOpen, false);
+  const next = createComponent(request, wx);
+  await next.loadGoals();
+  assert.equal(next.data.question, null);
+  await next.loadGoals(true);
+  assert.equal(next.data.panelOpen, true);
+  next.editGoal({ currentTarget: { dataset: { key: "g" } } });
+  await next.submit(action("yes"));
+  assert.equal(next.data.items[0].achieved, true);
+  next.close();
+  item.reminder_slot = "2027-01";
+  await next.loadGoals();
+  assert.equal(next.data.question.key, "g");
+});
+
+test("anniversary list excludes overdue and future people from the pending count", async () => {
+  let page;
+  const anniversaries = [8, 9, 16, 17, 23, 24].map(day => ({
+    due_date: "2026-12-" + String(day).padStart(2, "0"), send_status: "PENDING"
+  }));
+  const helpers = {
+    request: async () => ({ data: { as_of: "2026-12-16", anniversaries } }),
+    showPrivatePage() {}, hidePrivatePage(p, patch) { p.setData(patch); },
+    beginPrivateRequest: () => () => true
+  };
+  vm.runInNewContext(readFileSync(require.resolve("../pages/operations/today-actions.js"), "utf8"), {
+    Page: options => { page = options; }, require: () => helpers
+  });
+  page.setData = patch => Object.assign(page.data, patch);
+  await page.load();
+  assert.equal(page.data.anniversaries.length, 2);
+  assert.equal(page.data.upcomingAnniversaries.length, 2);
+  assert.equal(page.data.showUpcoming, false);
+  page.toggleUpcoming();
+  assert.equal(page.data.showUpcoming, true);
+  assert.equal(page.data.summary.pending_action_count, 2);
+  page.onHide();
+  assert.equal(page.data.showUpcoming, false);
 });

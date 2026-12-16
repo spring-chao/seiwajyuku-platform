@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field
 
 from app.api.auth import require_permission
 from app.services.teaching_goal_import import MAX_FILE_SIZE, import_goals
-from app.services.teaching_goals import get_class_goal_report
+from app.services.teaching_goals import (
+    annual_goal_excel, annual_goal_report, export_class_goals, get_class_goal_report,
+)
 from app.services.learning_cycles import (
     bind_class_learning_plan,
     clear_learning_cycle_schedule_override,
@@ -650,6 +652,41 @@ def import_class_teaching_goals(
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"success": True, "data": data}
+
+
+@router.get("/teaching-goals/annual")
+def teaching_goal_year(year: int = Query(..., ge=2000, le=9999),
+                       user: dict = Depends(require_permission("plans:read"))) -> dict:
+    try:
+        return {"success": True, "data": annual_goal_report(user["id"], year)}
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+
+@router.get("/teaching-goals/annual/export")
+def export_teaching_goal_year(year: int = Query(..., ge=2000, le=9999),
+                              user: dict = Depends(require_permission("exports:normal"))) -> Response:
+    try:
+        content = annual_goal_excel(user["id"], year)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=teaching-goals-{year}.xlsx",
+                             "Cache-Control": "no-store"})
+
+
+@router.get("/classes/{class_org_unit_id}/teaching-goals/export")
+def export_teaching_goals(
+    class_org_unit_id: str,
+    user: dict = Depends(require_permission("exports:normal")),
+) -> Response:
+    try:
+        content = export_class_goals(user["id"], class_org_unit_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename=teaching-goals.xlsx",
+                             "Cache-Control": "no-store"})
 
 
 @router.get("/classes/{class_org_unit_id}/teaching-goals")

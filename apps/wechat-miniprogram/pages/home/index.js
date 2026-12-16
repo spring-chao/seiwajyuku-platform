@@ -187,6 +187,11 @@ Page({
     if (!this.data.unbinding) this.setData({ accountSettingsOpen: !this.data.accountSettingsOpen });
   },
 
+  openGoals() {
+    const panel = this.selectComponent("#goalPanel");
+    if (panel && this.data.member) panel.openList();
+  },
+
   openLearning() {
     if (this.data.identityState !== "bound") return;
     wx.navigateTo({ url: "/pages/learning/index" });

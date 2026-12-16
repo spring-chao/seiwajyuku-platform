@@ -21,8 +21,10 @@
   <view wx:if="{{!loading && !errorMessage && activeTab === 'pending' && (anniversaries.length || upcomingAnniversaries.length)}}" class="section-card">
     <view class="section-title">入塾周年关怀</view>
     <block wx:for="{{anniversaries}}" wx:key="member_id"><template is="anniversaryItem" data="{{item: item}}" /></block>
-    <view wx:if="{{upcomingAnniversaries.length}}" class="muted">未来 7 天 · 可提前准备</view>
-    <block wx:for="{{upcomingAnniversaries}}" wx:key="member_id"><template is="anniversaryItem" data="{{item: item}}" /></block>
+    <view wx:if="{{upcomingAnniversaries.length}}" class="upcoming-toggle" bindtap="toggleUpcoming" aria-role="button">
+      <text>未来 7 天 · {{upcomingAnniversaries.length}} 人</text><text>{{showUpcoming ? '收起 ∧' : '展开准备 ∨'}}</text>
+    </view>
+    <block wx:if="{{showUpcoming}}" wx:for="{{upcomingAnniversaries}}" wx:key="member_id"><template is="anniversaryItem" data="{{item: item}}" /></block>
   </view>
   <view wx:if="{{!loading && !errorMessage && activeTab === 'completed' && completedAnniversaries.length}}" class="section-card">
     <view class="section-title">入塾周年关怀</view>

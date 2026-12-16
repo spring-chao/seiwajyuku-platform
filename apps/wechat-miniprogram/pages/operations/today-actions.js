@@ -15,6 +15,7 @@ Page({
     pending: [],
     anniversaries: [],
     upcomingAnniversaries: [],
+    showUpcoming: false,
     completedAnniversaries: [],
     completed: [],
     items: [],
@@ -23,9 +24,12 @@ Page({
     errorMessage: ""
   },
   onShow() { showPrivatePage(this); this.load(); },
-  onHide() { hidePrivatePage(this, { loading: false, pending: [], anniversaries: [], upcomingAnniversaries: [], completedAnniversaries: [], completed: [], items: [], summary: {}, errorMessage: "" }); },
+  onHide() { hidePrivatePage(this, { loading: false, showUpcoming: false, pending: [], anniversaries: [], upcomingAnniversaries: [], completedAnniversaries: [], completed: [], items: [], summary: {}, errorMessage: "" }); },
   onUnload() { this.onHide(); },
 
+  toggleUpcoming() {
+    this.setData({ showUpcoming: !this.data.showUpcoming });
+  },
   showTab(event) {
     const activeTab = event.currentTarget.dataset.tab;
     this.setData({ activeTab, items: activeTab === "completed" ? this.data.completed : this.data.pending });
@@ -41,14 +45,19 @@ Page({
       const data = response.data || {};
       const pending = data.pending || [];
       const completed = data.completed || [];
+      const today = Date.parse(data.as_of);
+      const week = 7 * 86400000;
+      const due = (data.anniversaries || []).filter(item => item.send_status === "PENDING" &&
+        Math.abs(Date.parse(item.due_date) - today) <= week);
+      const anniversaries = due.filter(item => item.due_date <= data.as_of);
       this.setData({
         pending,
-        anniversaries: (data.anniversaries || []).filter(item => item.send_status === "PENDING" && item.due_date <= data.as_of),
-        upcomingAnniversaries: (data.anniversaries || []).filter(item => item.send_status === "PENDING" && item.due_date > data.as_of),
+        anniversaries,
+        upcomingAnniversaries: due.filter(item => item.due_date > data.as_of),
         completedAnniversaries: (data.anniversaries || []).filter(item => item.sent_date === data.as_of),
         completed,
         items: this.data.activeTab === "completed" ? completed : pending,
-        summary: data.summary || { pending_action_count: 0, completed_action_count: 0 }
+        summary: { completed_action_count: 0, ...data.summary, pending_action_count: pending.length + anniversaries.length }
       });
     } catch (error) {
       if (current()) this.setData({ errorMessage: error.message || "今日行动暂时无法加载" });

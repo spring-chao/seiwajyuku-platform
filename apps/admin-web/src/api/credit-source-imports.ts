@@ -116,6 +116,11 @@ export const readingWeeklyRoster = (class_id: string, occurred_from: string, occ
 export const readingWeeklyExport = (data: { class_id: string; occurred_from: string; occurred_to: string; pauses: ReadingWeeklyPause[] }) =>
   http.request<Blob>("post", base + "/reading-weekly-export", { data, responseType: "blob", timeout: 60000 });
 
+export const annualClassCreditExport = (class_id: string, month: string, year?: number) =>
+  http.request<Blob>("get", base + "/annual-class-credits", {
+    params: { class_id, month, year }, responseType: "blob", timeout: 60000
+  });
+
 export const classMeetingEvaluationExport = (class_id: string, month: string) =>
   http.request<Blob>("get", base + "/class-meeting-evaluation", {
     params: { class_id, month }, responseType: "blob", timeout: 30000

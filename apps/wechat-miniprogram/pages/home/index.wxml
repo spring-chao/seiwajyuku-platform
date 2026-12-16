@@ -1,5 +1,5 @@
 <view class="page-shell">
-  <teaching-goals wx:if="{{!loading && member}}" automatic="{{true}}" />
+  <teaching-goals id="goalPanel" wx:if="{{!loading && member}}" automatic="{{true}}" />
   <view class="hero-card">
     <view class="eyebrow">学长服务</view>
     <view class="hero-title">{{identityState === 'bound' ? '欢迎回来' : '学长服务助手'}}</view>
@@ -40,6 +40,11 @@
       <view class="entry-icon">学</view>
       <view class="entry-title">我的学习</view>
       <view class="entry-copy">最近学习、参加记录和学分</view>
+    </view>
+    <view wx:if="{{member}}" class="entry-card" bindtap="openGoals">
+      <view class="entry-icon">目</view>
+      <view class="entry-title">教学目标达成情况</view>
+      <view class="entry-copy">查看目标、填写或更新自评</view>
     </view>
     <view wx:if="{{member}}" class="entry-card {{isVolunteer ? '' : 'entry-card-wide'}}" bindtap="openProfile">
       <view class="entry-icon">我</view>
