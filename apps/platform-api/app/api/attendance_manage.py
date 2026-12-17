@@ -35,6 +35,22 @@ def _error(exc: signin_engine.SigninEngineError) -> HTTPException:
     return HTTPException(exc.status_code, str(exc))
 
 
+def _check_session_editable(event_id: str, event: dict) -> None:
+    if str(event.get("activity_type")).upper() != "CLASS_MEETING":
+        return
+    group = fetch_one(
+        "SELECT g.id FROM attendance_event_groups g LEFT JOIN attendance_sessions s ON s.event_group_id=g.id "
+        "WHERE g.source_key='signin' AND (s.external_session_id=? OR g.external_group_id=?) AND ("
+        "EXISTS (SELECT 1 FROM audit_logs a WHERE a.action='attendance.confirm' "
+        "AND a.resource_type='attendance_event_group' AND a.resource_id=CAST(g.id AS CHAR)) OR "
+        "EXISTS (SELECT 1 FROM learning_credit_entries c WHERE c.source_type='ATTENDANCE_CLASS_MEETING' "
+        "AND c.source_id=CAST(g.id AS CHAR) AND c.status='POSTED')) LIMIT 1",
+        (event_id, event.get("event_group_id") or event_id),
+    )
+    if group:
+        raise signin_engine.SigninEngineError("班会已最终确认或学分已入账，不能更改签到", 409)
+
+
 def perform(operation: str, payload: dict, user: dict) -> dict:
     permission = signin_engine.OPERATIONS.get(operation)
     if not permission:
@@ -47,8 +63,14 @@ def perform(operation: str, payload: dict, user: dict) -> dict:
     event_id = str(payload.get("event_id") or payload.get("batch_id") or "")
     try:
         signin_engine.enabled(write=operation not in signin_engine.READ_OPERATIONS)
+        if operation in {"manual_checkin", "revoke_checkin"} and not (
+            payload.get("event_id") and payload.get("registration_id")
+        ):
+            raise signin_engine.SigninEngineError("请选择场次及报名人", 422)
         if event_id and operation not in signin_engine.READ_OPERATIONS:
             before = signin_engine.event_detail(event_id, user=user, permission=permissions[0])
+            if operation in {"manual_checkin", "revoke_checkin"}:
+                _check_session_editable(event_id, before)
         # An intent is durable before the remote write, including uncertain outcomes.
         with transaction() as connection:
             write_audit(connection, actor_user_id=user["id"],

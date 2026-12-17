@@ -164,9 +164,23 @@ class AttendanceScoringTests(unittest.TestCase):
             )
         return record_id, member_id, effective_status, eligible
 
+    def test_revoke_retains_scoring_identity_and_prevents_stale_replay(self):
+        rid, mid, _, _ = self._create_record("revoke")
+        with transaction() as conn:
+            def sync(row):
+                return _upsert_record(conn, session_id=self.session_id, record_data=row, now=datetime.now(UTC).isoformat())
+            absent = {"external_record_id": "revoke", "attendance_status": "ABSENT",
+                      "attendance_voided": True, "revision": 3}
+            expected = (rid, False, mid, "ABSENT", True)
+            self.assertEqual(sync(absent), expected)
+            stale = {"external_record_id": "revoke", "attendance_status": "PRESENT", "revision": 2,
+                     "checked_at": "2026-07-28T08:59:00+00:00"}
+            self.assertEqual(sync(stale), expected)
+            self.assertIsNone(stale["checked_at"])
+
     def test_konpa_real_scan_after_start_earns_four_but_absence_and_ineligible_earn_zero(self):
         record_id, mid, _, _ = self._create_record("konpa-qr")
-        for source in ("QR", "WECHAT"):
+        for source in ("QR", "WECHAT", "MANUAL"):
             with transaction() as conn:
                 execute(conn, "UPDATE attendance_records SET checkin_source=? WHERE id=?", (source, record_id))
             for status, eligible, points in [("PRESENT", True, 4), ("ABSENT", True, 0), ("PRESENT", False, 0)]:

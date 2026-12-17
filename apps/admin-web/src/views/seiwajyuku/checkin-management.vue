@@ -123,7 +123,7 @@ const visiblePeople = computed(() =>
     ))
 );
 const showBatchCheckin = computed(
-  () => personFilter.value === "pending" && permission("manage") && !isKonpa.value
+  () => personFilter.value === "pending" && permission("manage")
 );
 const batchEligible = computed(() => new Set<string>(
   showBatchCheckin.value ? visiblePeople.value
@@ -965,6 +965,30 @@ async function removePerson(row: any) {
     await reloadAfterMutation();
   });
 }
+async function revokeCheckin(row: any) {
+  const event = currentEvent.value;
+  if (!event || busy.value || batchConfirming.value || !checked(row) || !row.checked_at) return;
+  const payload = {
+    event_id: event.event_id,
+    registration_id: row.registration_id,
+    expected_checked_at: row.checked_at
+  };
+  try {
+    await ElMessageBox.confirm(
+      `撤销“${row.registered_display_name || row.registered_name || row.name}”的${sessionName(event)}签到？本场将恢复为未签到，不计本场学分。报名和其他场次保留，已结算班会无法撤销。`,
+      "撤销本场签到",
+      { type: "warning", confirmButtonText: "确认撤销", cancelButtonText: "保留签到" }
+    );
+  } catch {
+    return;
+  }
+  if (activeEventId.value !== payload.event_id) return;
+  await perform(async () => {
+    const result = await manageAttendance("revoke_checkin", payload);
+    ElMessage.success(result.msg || "本场签到已撤销");
+    await reloadAfterMutation();
+  });
+}
 async function confirmPerson(row: any) {
   const reason = manualCheckinReason(currentEvent.value, row, busy.value);
   if (reason) {
@@ -1378,8 +1402,11 @@ onUnmounted(() => {
               {{ checkinLabels[session.checkin_status] || "待核对" }}</el-button
             >
           </div>
+          <p v-if="currentEvent?.activity_type === 'class_meeting'" class="muted">
+            班会最后一场预定结束的次日自动进入下一学习周期，无需等待签到或学分结算。
+          </p>
           <p v-if="currentEvent?.session_code === 'KONPA'" class="muted">
-            空巴现场扫码签到计 4 分，下午意向仅用于统计。
+            空巴扫码或人工确认到场计 4 分，下午意向仅用于统计。
           </p>
           <p class="muted">
             签到时间：{{
@@ -1713,8 +1740,7 @@ onUnmounted(() => {
               label="现场操作"
               min-width="110"
               ><template #default="{ row }"
-                ><template v-if="isKonpa">{{ checked(row) ? "已签到" : "请现场扫码" }}</template>
-                <template v-else-if="!checked(row)">
+                ><template v-if="!checked(row)">
                   <el-tooltip
                     v-if="permission('manage')"
                     :content="manualCheckinReason(currentEvent, row, busy)"
@@ -1732,8 +1758,13 @@ onUnmounted(() => {
                       ></span
                     ></el-tooltip
                   >
- </template
-                ><span v-else class="muted">已签到事实保留</span></template
+                </template>
+                <el-button
+                  v-else-if="currentEvent?.activity_type === 'class_meeting' && row.registration_id && row.checked_at && !row.is_team"
+                  size="small" type="danger" plain :disabled="busy || batchConfirming"
+                  @click="revokeCheckin(row)"
+                >撤销签到</el-button>
+                <span v-else class="muted">已签到事实保留</span></template
               ></el-table-column
             >
           </el-table>

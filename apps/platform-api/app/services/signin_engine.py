@@ -37,6 +37,7 @@ OPERATIONS = {
     "registration": "attendance:manage",
     "registration_delete": "attendance:manage",
     "attendance_status": "attendance:status",
+    "revoke_checkin": "attendance:manage",
     "manual_checkin": "attendance:manage",
     "export": "attendance:export",
 }
