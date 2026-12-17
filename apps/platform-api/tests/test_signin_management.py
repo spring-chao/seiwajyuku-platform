@@ -468,3 +468,34 @@ def test_guest_failure_and_missing_receipt_never_report_success():
             assert client.post("/api/v1/wechat/checkin/guest-confirm", json={"event_id": "event-morning", "name": "合成来宾", "wx_login_code": "code", "candidate_token": "isolated-selection"}).status_code == 502
         with patch.dict(os.environ, {"DEPLOYMENT_READ_ONLY": "true"}):
             assert client.post("/api/v1/wechat/checkin/guest-confirm", json={"event_id": "event-morning", "name": "合成来宾", "wx_login_code": "code", "candidate_token": "isolated-selection"}).status_code == 403
+
+
+def test_revoke_requires_manage_and_final_confirmation_locks_all_sessions():
+    from app.services.attendance_sync import _upsert_event_group
+    from app.services.audit import write_audit
+
+    fixture = _seed_group_leader_fixture()
+    event = {**_event(fixture), "event_group_id": uuid4().hex}
+    payload = {"event_id": event["event_id"], "registration_id": "reg", "expected_checked_at": "2026-12-17T10:00:00Z"}
+    url = "/api/v1/attendance/manage/"
+    with patch.dict(os.environ, ENV), TestClient(app) as client:
+        viewer, _ = _operator({"attendance:view"})
+        headers, user = _operator({"attendance:manage"}, fixture["class_id"])
+        def engine(path, body, **kwargs):
+            if path.endswith("event_detail"):
+                return {"ok": True, "event": event}
+            assert path.endswith("revoke_checkin") and body["payload"] == payload
+            return {"ok": True}
+        with patch.object(signin_engine, "engine_request", side_effect=engine) as remote:
+            assert client.post(url+"revoke_checkin", headers=viewer, json=payload).status_code == 403
+            assert remote.call_count == 0
+            assert client.post(url+"revoke_checkin", headers=headers, json=payload).status_code == 200
+            with transaction() as conn:
+                group_id = _upsert_event_group(conn, source_key="signin", external_group_id=event["event_group_id"],
+                                               group_data={**event, "title": event["name"]}, now=datetime.now(UTC).isoformat())
+                write_audit(conn, actor_user_id=user["id"], action="attendance.confirm",
+                            resource_type="attendance_event_group", resource_id=str(group_id), after={})
+            remote.reset_mock()
+            for operation in ("manual_checkin", "revoke_checkin"):
+                assert client.post(url+operation, headers=headers, json=payload).status_code == 409
+            assert all(call.args[0].endswith("event_detail") for call in remote.call_args_list)

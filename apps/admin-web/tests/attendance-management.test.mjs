@@ -457,7 +457,7 @@ function harness(api = async () => ({ ok: true }), xlsx = XLSXModule, dialogs = 
   });
   vm.runInContext(
     output +
-      "\nglobalThis.state = { konpaSummary, konpaIntentCounts, konpaLoadError, selected, workspaceVisible, activeEventId, stats, groupRows, people, personFilter, personKeyword, selectedCheckins, detailLoading, importTarget, importAttendees, importGroupField, preview, previewFingerprint, error, editor, regionId, editingId, classOptions, groupOptions, orgOptions, organizations, rosterOptions, rosterMembers, rosterSource, rosterVersion, rosterOptionId, code, codeEvent, codeVersion, codeKind, editorActivityTypes, creationAttendees, creationPreview, creationPreviewFingerprint }; globalThis.actions = { eventName, sessionName, selectEvent, confirmEvent, previewImport, applyImport, saveEditor, createCode, openCommonCode, previewCreation, openEditor, confirmPerson, confirmSelectedCheckins, selectAllCheckins, exportExcel };",
+      "\nglobalThis.state = { konpaSummary, konpaIntentCounts, konpaLoadError, selected, workspaceVisible, activeEventId, stats, groupRows, people, personFilter, personKeyword, selectedCheckins, detailLoading, importTarget, importAttendees, importGroupField, preview, previewFingerprint, error, editor, regionId, editingId, classOptions, groupOptions, orgOptions, organizations, rosterOptions, rosterMembers, rosterSource, rosterVersion, rosterOptionId, code, codeEvent, codeVersion, codeKind, editorActivityTypes, creationAttendees, creationPreview, creationPreviewFingerprint }; globalThis.actions = { eventName, sessionName, selectEvent, confirmEvent, previewImport, applyImport, saveEditor, createCode, openCommonCode, previewCreation, openEditor, revokeCheckin, confirmPerson, confirmSelectedCheckins, selectAllCheckins, exportExcel };",
     context
   );
   vm.runInContext("globalThis.state.autoRefresh = autoRefresh;", context);
@@ -503,6 +503,24 @@ test("onsite group attendance rates use checked counts and handle zero registrat
     Array.from(state.groupRows.value, row => row.participationRate),
     ["41.7%", "100.0%", "0.0%", "—", "120.0%", "—"]
   );
+});
+
+test("evening class meeting supports selective manual check-in and a scoped revocation", async () => {
+  const event = { event_id: "evening", activity_type: "class_meeting", session_code: "KONPA",
+    lifecycle_status: "CONFIRMED", checkin_status: "open" };
+  const signed = { registration_id: "a", name: "甲", checked: true, checked_at: "2026-12-17T10:00:00Z" };
+  const rows = [signed, { registration_id: "b", name: "乙" }, { registration_id: "c", name: "丙" }];
+  const h = harness(async operation => operation === "event_detail" ? { event, rows } : { ok: true });
+  await h.actions.selectEvent(event);
+  h.state.personFilter.value = "pending";
+  h.actions.selectAllCheckins(true);
+  await h.actions.confirmSelectedCheckins();
+  assert.deepEqual(h.calls.filter(c => c.operation === "manual_checkin").map(c => c.payload.registration_id).sort(), ["b", "c"]);
+  await h.actions.revokeCheckin(signed);
+  const revoke = h.calls.find(c => c.operation === "revoke_checkin");
+  assert.equal(revoke.payload.event_id, "evening");
+  assert.equal(revoke.payload.registration_id, "a");
+  assert.equal(revoke.payload.expected_checked_at, signed.checked_at);
 });
 
 test("onsite bulk signup uses only eligible visible registrations and reports partial results", async () => {

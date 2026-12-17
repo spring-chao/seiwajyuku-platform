@@ -148,14 +148,14 @@ def calculate_score(
             and scheduled_dt
             and checked_dt > scheduled_dt
         )
-        # The evening scan window includes dinner itself. A scan after the
+        # The evening scan window includes dinner itself. A scan or staff confirmation after the
         # scheduled start is valid, even if it is the final minute of the window.
         if session_code == "KONPA" and normalize_activity_type(activity_type) == "CLASS_MEETING":
             sql = "SELECT checkin_source FROM attendance_records WHERE id=?"
             params = (attendance_record_id,)
             source = (fetch_one(sql, params) if _connection is None
                       else execute(_connection, sql, params).fetchone())
-            if source and source["checkin_source"] in {"QR", "WECHAT"}:
+            if source and source["checkin_source"] in {"QR", "WECHAT", "MANUAL"}:
                 is_late = False
         if _late_override is not None: is_late = _late_override
         late_deduction = rule_late_deduction if is_late else 0

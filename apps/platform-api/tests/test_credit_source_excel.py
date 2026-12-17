@@ -728,6 +728,33 @@ def test_confirmed_platform_meeting_opens_next_cycle_at_china_midnight_once(
     assert parse_utc_datetime(next_cycle["opened_at"]) == boundary
 
 
+def test_zero_scans_advance_once_after_last_scheduled_session_even_across_midnight(source_fixture, monkeypatch):
+    from app.services import class_meeting_next_day as job
+
+    f = source_fixture
+    monkeypatch.setenv("SIGNIN_API_BASE_URL", "https://synthetic-signin.invalid")
+    monkeypatch.setenv("SIGNIN_SERVICE_API_KEY", "synthetic")
+    group = {"external_group_id": "empty-" + f["suffix"], "org_unit_id": f["class_id"],
+             "study_org_unit_id": f["class_id"], "activity_type": "class_meeting", "event_date": DAY,
+             "title": "零签到班会", "source_system": "PLATFORM_MANAGEMENT", "lifecycle_status": "CONFIRMED"}
+    rows = [{"event_group": group, "source_system": group["source_system"], "lifecycle_status": "CONFIRMED",
+             "session_code": code, "scheduled_start_at": f"{DAY}T{hour}:00:00+08:00",
+             "scheduled_end_at": end + ":00+08:00"}
+            for code, hour, end in [("MORNING", "09", DAY+"T12:00"), ("AFTERNOON", "13", DAY+"T17:00"),
+                                    ("KONPA", "18", "2026-10-10T00:10")]]
+    def schedule(url, **kwargs):
+        assert url.endswith("/attendance/sessions")
+        return job.httpx.Response(200, request=job.httpx.Request("GET", url), json={"items": rows})
+    with patch.object(job.httpx.Client, "get", side_effect=schedule), patch.object(job, "datetime", wraps=datetime) as clock:
+        for day, expected in [(10, 0), (11, 1), (11, 0)]:
+            clock.now.return_value = datetime(2026, 10, day, 2, tzinfo=job.CHINA)
+            result = job.refresh_due_class_meetings()
+            assert result["updated"] == expected and result["failed"] == 0
+    cycle = fetch_one("SELECT * FROM class_learning_cycles WHERE binding_id=? AND cycle_status='OPEN'", (f["binding_id"],))
+    assert cycle["learning_cycle_index"] == 2
+    assert parse_utc_datetime(cycle["opened_at"]) == parse_utc_datetime("2026-10-11T00:00:00+08:00")
+
+
 def test_reading_weekend_incomplete_and_invalid_rows_have_actionable_results(source_fixture):
     f=source_fixture
     p=sources.preview(workbook(f,'DAILY_READING',[date(2026,10,11),'是']),'DAILY_READING',f['class_id'],'{}',NOTE,f['actor'])

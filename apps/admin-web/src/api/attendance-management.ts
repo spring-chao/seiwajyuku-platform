@@ -17,6 +17,7 @@ export type AttendanceManagementOperation =
   | "registration_delete"
   | "attendance_status"
   | "export"
+  | "revoke_checkin"
   | "manual_checkin"
   | "event_detail"
   | "create_event"

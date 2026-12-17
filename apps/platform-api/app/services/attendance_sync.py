@@ -276,6 +276,7 @@ def _upsert_record(
     if existing and incoming_revision is not None:
         existing_rev = existing["source_revision"]
         if existing_rev is not None and int(incoming_revision) < int(existing_rev):
+            record_data["checked_at"] = existing["checked_at"]
             return (
                 existing["id"],
                 False,
@@ -310,6 +311,12 @@ def _upsert_record(
     ):
         # A later rename or change of phone must not move a previously linked
         # check-in. A stable source ID or an explicit staff relink can correct it.
+        member_id = existing["member_id"]
+        member_code = existing["member_code_snapshot"]
+    # Revoking a manually matched scan can remove its only source identity.
+    # Keep the linked member so the original provisional score is zeroed.
+    if (existing and existing["member_id"] and record_data.get("attendance_voided")
+            and attendance_status == "ABSENT" and participant_type == "MEMBER"):
         member_id = existing["member_id"]
         member_code = existing["member_code_snapshot"]
     score_eligible = bool(record_data.get("score_eligible", True))

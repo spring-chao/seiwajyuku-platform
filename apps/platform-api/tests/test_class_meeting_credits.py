@@ -320,6 +320,13 @@ def test_class_meeting_batch_approves_posts_and_replays_once(
     assert posted["posted_entry_count"] == 2
     assert posted["posted_points"] == "35.00"
     assert repeated["idempotent"] is True
+    from app.api.attendance_manage import _check_session_editable
+    from app.services.signin_engine import SigninEngineError
+    with transaction() as conn:
+        execute(conn, "UPDATE attendance_event_groups SET source_key='signin' WHERE id=?", (group_id,))
+    group = fetch_one("SELECT external_group_id FROM attendance_event_groups WHERE id=?", (group_id,))
+    with pytest.raises(SigninEngineError, match="已入账"):
+        _check_session_editable("session", {"activity_type": "class_meeting", "event_group_id": group["external_group_id"]})
     assert int(fetch_one("SELECT COUNT(*) AS n FROM learning_credit_entries")["n"]) == before + 2
 
 
