@@ -15,6 +15,7 @@ const compiled = ts.transpileModule(
   }
 ).outputText;
 const {
+  buildMemberSections,
   buildVisitSections,
   wrapVisitText,
   layoutVisitSections,
@@ -113,4 +114,13 @@ test("incomplete authorized data cannot silently produce a masked or empty expor
     }),
     /完整资料未加载/
   );
+});
+
+test("saved member visit uses full contact and omits restricted fields", () => {
+  const application = { name: "示例", phone: "SYNTHETIC-COMPLETE", group_org_name: "一组", annual_sales: "SECRET", invoice_tax_id: "SECRET" };
+  const fields = buildMemberSections({application}).flatMap(s => s.fields);
+  assert.equal(fields.find(f => f.label === "手机号").value, application.phone);
+  assert.equal(fields.find(f => f.label === "小组").value, "一组");
+  assert(!JSON.stringify(fields).includes("SECRET"));
+  assert.throws(() => buildMemberSections({application: { phone: "***" }}));
 });

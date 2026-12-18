@@ -104,14 +104,14 @@ PREVIEW_ROW_FIELDS = (
 # cycle's own org_unit_id remains available as the original/imported snapshot.
 MEMBER_RENEWAL_ORG_SQL = "m.org_unit_id"
 # SQLite and MySQL both support these casts and substring operations.
-_PROFILE_YEAR_SQL = "CAST(SUBSTR(TRIM(m.renewal_month), 1, 4) AS DECIMAL)"
-_PROFILE_MONTH_SQL = "CAST(SUBSTR(TRIM(m.renewal_month), 6, 2) AS DECIMAL)"
+_PROFILE_YEAR_SQL = "CAST(SUBSTR(TRIM(m.renewal_month), 1, 4) AS SIGNED)"
+_PROFILE_MONTH_SQL = "CAST(SUBSTR(TRIM(m.renewal_month), 6, 2) AS SIGNED)"
 _PROFILE_SCHEDULE_SQL = (
     f"(LENGTH(TRIM(m.renewal_month))=7 AND SUBSTR(TRIM(m.renewal_month), 5, 1)='-' "
     f"AND {_PROFILE_YEAR_SQL} BETWEEN 1 AND 9999 AND {_PROFILE_MONTH_SQL} BETWEEN 1 AND 12)"
 )
 _DUE_MONTH_SQL = (
-    f"CASE WHEN c.status<>'RENEWED' AND {_PROFILE_SCHEDULE_SQL} "
+    f"CASE WHEN COALESCE(c.status,'')<>'RENEWED' AND {_PROFILE_SCHEDULE_SQL} "
     f"THEN {_PROFILE_MONTH_SQL} ELSE c.due_month END"
 )
 _ELIGIBLE_CYCLE_YEAR_SQL = (
@@ -1132,7 +1132,7 @@ def list_cycles(
     if include_rescheduled and (status == pending or not status and renewal_status != "RENEWED"):
         coverage = _cycle_coverage(
             user_id, year, org_unit_id=org_unit_id, member_name=member_name,
-            rescheduled_only=True, limit=None,
+            pending_profile_only=True, limit=None,
         )
         earliest_month = due_month if due_month is not None else today.month if not include_past and year == today.year else 1
         latest_month = due_month if due_month is not None else 12
@@ -1414,7 +1414,7 @@ def _cycle_coverage(
     include_synced: bool = False,
     actionable_only: bool = True,
     limit: int | None = 200,
-    rescheduled_only: bool = False,
+    pending_profile_only: bool = False,
 ) -> dict[str, Any]:
     """Compare member master data with annual renewal-cycle coverage.
 
@@ -1425,13 +1425,11 @@ def _cycle_coverage(
     year = year or business_today(datetime.now(UTC)).year
     conditions = ["1=1"]
     params: list[Any] = [year]
-    if rescheduled_only:
+    if pending_profile_only:
         conditions.append(
-            f"{_PROFILE_SCHEDULE_SQL} AND {_PROFILE_YEAR_SQL}=? AND m.status='ACTIVE' "
-            "AND c.id IS NULL AND EXISTS (SELECT 1 FROM renewal_cycles prior "
-            "WHERE prior.member_id=m.id AND prior.renewal_year<? AND prior.status<>'RENEWED')"
+            f"{_PROFILE_SCHEDULE_SQL} AND {_PROFILE_YEAR_SQL}<=? AND m.status='ACTIVE' AND c.id IS NULL"
         )
-        params.extend([year, year])
+        params.append(year)
     if org_unit_id:
         conditions.append(f"{MEMBER_RENEWAL_ORG_SQL}=?")
         params.append(org_unit_id)
@@ -2074,16 +2072,24 @@ def get_action_card(
 def list_overview(user_id: int, year: int | None = None) -> dict[str, Any]:
     year = year or business_today(datetime.now(UTC)).year
     allowed = accessible_org_ids(user_id)
+    # Include eligible profiles before the first cycle is created. A real
+    # cycle replaces that projection and a paid cycle retains its paid month.
     rows = fetch_all(
-        "SELECT "
-        f"{MEMBER_RENEWAL_ORG_SQL} AS org_unit_id, o.name AS org_name, "
-        f"{_DUE_MONTH_SQL} AS due_month, c.status, COUNT(*) AS count "
-        "FROM renewal_cycles c JOIN members m ON m.id=c.member_id "
+        "SELECT org_unit_id, org_name, due_month, status, COUNT(*) AS count FROM ("
+        f"SELECT {MEMBER_RENEWAL_ORG_SQL} AS org_unit_id, o.name AS org_name, "
+        f"{_DUE_MONTH_SQL} AS due_month, "
+        "COALESCE(c.status,'PENDING_FIRST_CONTACT') AS status "
+        "FROM members m "
         f"JOIN org_units o ON o.id={MEMBER_RENEWAL_ORG_SQL} "
-        f"WHERE c.renewal_year=? AND (m.status='ACTIVE' OR c.status='RENEWED') AND {_ELIGIBLE_CYCLE_YEAR_SQL} "
-        f"GROUP BY {MEMBER_RENEWAL_ORG_SQL}, o.name, {_DUE_MONTH_SQL}, c.status",
-        (year,),
+        "LEFT JOIN renewal_cycles c ON c.member_id=m.id AND c.renewal_year=? "
+        f"WHERE (m.status='ACTIVE' OR c.status='RENEWED') "
+        f"AND ((c.id IS NOT NULL AND {_ELIGIBLE_CYCLE_YEAR_SQL}) "
+        f"OR (c.id IS NULL AND {_PROFILE_SCHEDULE_SQL} AND {_PROFILE_YEAR_SQL}<=?))"
+        ") scheduled GROUP BY org_unit_id, org_name, due_month, status",
+        (year, year),
     )
+    for row in rows:
+        row["due_month"] = int(row["due_month"])
     if allowed is not None:
         rows = [row for row in rows if row["org_unit_id"] in allowed]
     return {"year": year, "rows": rows}

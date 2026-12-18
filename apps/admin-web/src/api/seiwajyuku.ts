@@ -2220,6 +2220,11 @@ export const getMemberDetail = (memberId: number) =>
     data: Record<string, string | number | null>;
   }>("get", `/api/v1/members/${memberId}/detail`);
 
+export const getMemberVisitImage = (memberId: number, recipient: "CLASS_TEACHER" | "DIRECTOR") =>
+  http.request<{ success: boolean; data: import("@/utils/enrollmentVisitImage").MemberVisitData }>(
+    "post", '/api/v1/members/' + memberId + '/visit-image-data', { data: { recipient, confirmed: true } }
+  );
+
 export const getMemberEditProfile = (memberId: number) =>
   http.request<{
     success: boolean;

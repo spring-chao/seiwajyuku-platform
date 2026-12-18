@@ -457,6 +457,15 @@ def renewal_watch(session: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _roster_fields(row):
+    return {
+        "shuku_name": row.get("shuku_name"),
+        "management_org_name": row.get("management_org_name") or row.get("org_name"),
+        "phone_masked": row.get("phone_masked"),
+        "status_label": {"ACTIVE": "在册", "INACTIVE": "流失", "SUSPENDED": "暂停"}.get(row.get("status"), "待核对"),
+    }
+
+
 def member_search(
     session: dict[str, Any], *, keyword: str, limit: int = 20
 ) -> list[dict[str, Any]]:
@@ -469,10 +478,10 @@ def member_search(
     with mobile_iam_context(scoped_principal, "members:read"):
         if len(query) == 4 and query.isdecimal():
             rows = search_members(
-                int(principal["user_id"]), name=None, phone_last4=query, limit=limit
+                int(principal["user_id"]), name=None, phone_last4=query, limit=limit, with_org_labels=True
             )
         else:
-            rows = search_members(int(principal["user_id"]), name=query, limit=limit)
+            rows = search_members(int(principal["user_id"]), name=query, limit=limit, with_org_labels=True)
 
     renewal_by_member: dict[int, dict[str, Any]] = {}
     if "renewals:read" in set(principal.get("permissions") or []):
@@ -494,6 +503,7 @@ def member_search(
         result.append(
             {
                 "member_id": member_id,
+                **_roster_fields(row),
                 "name": row.get("name"),
                 "org_name": row.get("org_name"),
                 "class_name": row.get("class_name"),
@@ -594,7 +604,7 @@ def member_detail(session: dict[str, Any], *, member_id: int) -> dict[str, Any]:
     _require_permission(principal, "members:detail_view")
     scoped_principal = _source_principal(principal, "members:detail_view")
     with mobile_iam_context(scoped_principal, "members:detail_view"):
-        basic = get_member_detail(member_id, int(principal["user_id"]))
+        basic = get_member_detail(member_id, int(principal["user_id"]), mobile_profile=True)
 
     learning_timeline = _timeline_for_source(principal, member_id, "members:read")
     care_timeline = _timeline_for_source(principal, member_id, "followups:manage")
@@ -613,6 +623,11 @@ def member_detail(session: dict[str, Any], *, member_id: int) -> dict[str, Any]:
     )
     return {
         "member": {
+            **_roster_fields(basic),
+            **{key: basic.get(key) for key in (
+                "gender", "district", "birthday", "study_start_date", "renewal_month",
+                "position", "referrer", "referrer_center", "class_committee_name",
+            )},
             "member_id": int(basic["id"]),
             "name": basic.get("name"),
             "org_name": basic.get("org_name"),

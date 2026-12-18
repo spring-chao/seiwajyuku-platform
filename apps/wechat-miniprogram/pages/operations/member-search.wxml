@@ -5,8 +5,10 @@
   <view wx:if="{{errorMessage}}" class="state-card error">{{errorMessage}}</view>
   <view wx:if="{{!loading && !errorMessage && keyword && !results.length}}" class="state-card">没有找到当前授权范围内的学长。</view>
   <view wx:for="{{results}}" wx:key="member_id" class="section-card result-card" data-member-id="{{item.member_id}}" bindtap="openMember">
-    <view class="section-title">{{item.name}}</view>
-    <view>{{item.class_name || item.org_name || '当前组织待确认'}}</view>
+    <view class="result-heading"><text class="section-title">{{item.name}}</text><text class="member-state">{{item.status_label || '待核对'}}</text></view>
+    <view class="result-org">{{item.shuku_name || '所属塾待维护'}} · {{item.management_org_name || item.org_name || '分中心待维护'}}</view>
+    <view class="result-org">{{item.class_name || '未分班'}} · {{item.group_name || '未分组'}}</view>
+    <view class="muted">手机号（脱敏） {{item.phone_masked || '未填写'}}</view>
     <view class="muted">入塾时间：{{item.join_date || '待维护'}}</view>
     <view class="muted">续费状态：{{item.renewal.status_label || '当前无权查看'}}</view>
   </view>

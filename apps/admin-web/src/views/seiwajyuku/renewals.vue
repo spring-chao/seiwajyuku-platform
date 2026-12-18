@@ -48,6 +48,7 @@ const yearOptions = computed(() =>
   }))
 );
 const loading = ref(false);
+const overviewFailed = ref(false);
 const rows = ref<RenewalOverviewRow[]>([]);
 const cycles = ref<RenewalCycle[]>([]);
 const stageCycles = ref<RenewalCycle[]>([]);
@@ -218,7 +219,7 @@ const needsAttention = computed(() =>
 const monthlyRows = computed(() =>
   Array.from({ length: 12 }, (_, index) => {
     const month = index + 1;
-    const monthRows = rows.value.filter(item => item.due_month === month);
+    const monthRows = rows.value.filter(item => Number(item.due_month) === month);
     return {
       month,
       total: monthRows.reduce((sum, item) => sum + Number(item.count), 0),
@@ -551,11 +552,13 @@ async function load() {
       getRenewalStageBoard(year.value, {org_unit_id: filters.org_unit_id || undefined,member_name: memberName || undefined})
     ]);
     rows.value = overviewResponse.data.rows;
+    overviewFailed.value = false;
     cycles.value = cycleResponse.data;
     coverage.value = coverageResponse.data;
     stageCycles.value = stageCycleResponse.data;
     await loadTodayActions();
   } catch (error: any) {
+    overviewFailed.value = true;
     ElMessage.error(errorText(error, "续费台账加载失败，请稍后重试"));
   } finally {
     loading.value = false;
@@ -1037,7 +1040,8 @@ onMounted(async () => {
             </div>
           </div>
         </template>
-        <div class="month-rhythm-grid">
+        <el-alert v-if="overviewFailed" type="error" :closable="false" title="年度续费数据加载失败，请刷新重试" />
+        <div v-else class="month-rhythm-grid">
           <button
             v-for="row in monthlyRows"
             :key="row.month"

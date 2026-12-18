@@ -778,6 +778,15 @@ class EnrollmentApplicationTests(unittest.TestCase):
         profile = self.client.get(f"/api/v1/members/{member_id}/edit-profile", headers=self.headers)
         self.assertEqual(profile.status_code, 200, profile.text)
         self.assertEqual(profile.json()["data"]["enrollment_supplement"]["political_status"], "群众")
+        url = f"/api/v1/members/{member_id}/visit-image-data"
+        payload = {"recipient": "CLASS_TEACHER", "confirmed": True}
+        self.assertEqual(self.client.post(url, headers=self.headers, json={**payload, "confirmed": False}).status_code, 422)
+        image = self.client.post(url, headers=self.headers, json=payload)
+        self.assertEqual(image.status_code, 200)
+        self.assertIn("no-store", image.headers["cache-control"])
+        self.assertEqual(image.json()["data"]["application"]["phone"], profile.json()["data"]["phone"])
+        with patch("app.services.members.can_access_member", return_value=False):
+            self.assertEqual(self.client.post(url, headers=self.headers, json=payload).status_code, 403)
         with patch("app.services.members.user_context", return_value={"permissions": ["members:manage"]}):
             restricted = get_member_edit_profile(member_id, self.admin_id)
         self.assertNotIn("invoice_tax_id", restricted)
