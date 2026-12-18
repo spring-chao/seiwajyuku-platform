@@ -1049,6 +1049,9 @@ def list_cycles(
     params: list[Any] = [year]
     if active_members_only:
         conditions.append("m.status='ACTIVE'")
+    else:
+        # Keep paid history visible while only active members need follow-up.
+        conditions.append("(m.status='ACTIVE' OR c.status='RENEWED')")
     if status:
         conditions.append("c.status=?")
         params.append(status)
@@ -2026,7 +2029,7 @@ def list_overview(user_id: int, year: int | None = None) -> dict[str, Any]:
         "c.due_month, c.status, COUNT(*) AS count "
         "FROM renewal_cycles c JOIN members m ON m.id=c.member_id "
         f"JOIN org_units o ON o.id={MEMBER_RENEWAL_ORG_SQL} "
-        "WHERE c.renewal_year=? "
+        "WHERE c.renewal_year=? AND (m.status='ACTIVE' OR c.status='RENEWED') "
         f"GROUP BY {MEMBER_RENEWAL_ORG_SQL}, o.name, c.due_month, c.status",
         (year,),
     )

@@ -42,14 +42,7 @@ def meeting_credit_preview(*, actor_user_id: int, session_id: int) -> dict:
 
 def _preview_members(preview: dict, detail: dict) -> dict:
     members = []
-    attendees=list(detail['attendees'])
-    present={r['member_id'] for r in attendees}
-    for e in preview['entries']:
-        if e.get('adjustment_basis') and e['member_id'] not in present:
-            attendees.append({'member_id':e['member_id'],'name':e.get('member_name',''),
-                'attendance_type':'REMOVED','home_group_name':'已从本次名单移除'})
-            present.add(e['member_id'])
-    for attendee in attendees:
+    for attendee in detail['attendees']:
         entries = [item for item in preview["entries"] if item["member_id"] == attendee["member_id"]]
         group = sum(float(item["points"]) for item in entries if item["postable"] and item["entry_kind"] == "GROUP_MEETING_ATTENDANCE")
         course = sum(float(item["points"]) for item in entries if item["postable"] and item["entry_kind"] == "COURSE_COMPLETION")
@@ -75,7 +68,7 @@ def _preview_members(preview: dict, detail: dict) -> dict:
         })
     adjustments=[{'member_id':e['member_id'],'name':e.get('member_name',''),
                   'course_name':e.get('course_name') or e.get('course_key') or '小组学习会参与',
-                  'points':e['points'],'reason':'重新提交核实后的学分差额'}
+                  'points':e['points'],'reason':'补记此前重提时扣回的学分'}
                  for e in preview['entries'] if e.get('adjustment_basis') and e['postable']]
     return {"members": members, "totals": preview["totals"], "adjustments":adjustments,"persisted": False}
 
