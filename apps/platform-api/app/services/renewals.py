@@ -103,6 +103,21 @@ PREVIEW_ROW_FIELDS = (
 # not control renewal display, filtering, reporting, or authorization. The
 # cycle's own org_unit_id remains available as the original/imported snapshot.
 MEMBER_RENEWAL_ORG_SQL = "m.org_unit_id"
+# SQLite and MySQL both support these casts and substring operations.
+_PROFILE_YEAR_SQL = "CAST(SUBSTR(TRIM(m.renewal_month), 1, 4) AS DECIMAL)"
+_PROFILE_MONTH_SQL = "CAST(SUBSTR(TRIM(m.renewal_month), 6, 2) AS DECIMAL)"
+_PROFILE_SCHEDULE_SQL = (
+    f"(LENGTH(TRIM(m.renewal_month))=7 AND SUBSTR(TRIM(m.renewal_month), 5, 1)='-' "
+    f"AND {_PROFILE_YEAR_SQL} BETWEEN 1 AND 9999 AND {_PROFILE_MONTH_SQL} BETWEEN 1 AND 12)"
+)
+_DUE_MONTH_SQL = (
+    f"CASE WHEN c.status<>'RENEWED' AND {_PROFILE_SCHEDULE_SQL} "
+    f"THEN {_PROFILE_MONTH_SQL} ELSE c.due_month END"
+)
+_ELIGIBLE_CYCLE_YEAR_SQL = (
+    f"(c.status='RENEWED' OR NOT COALESCE({_PROFILE_SCHEDULE_SQL}, 0) "
+    f"OR c.renewal_year>={_PROFILE_YEAR_SQL})"
+)
 from app.services.study_membership import (
     CURRENT_CLASS_NAME_SQL as MEMBER_CLASS_NAME_SQL,
     CURRENT_GROUP_NAME_SQL as MEMBER_GROUP_NAME_SQL,
@@ -1037,6 +1052,7 @@ def list_cycles(
     renewal_status: str = "UNRENEWED",
     include_past: bool = False,
     active_members_only: bool = False,
+    include_rescheduled: bool = False,
 ) -> list[dict[str, Any]]:
     """List renewal cycles with scoped, privacy-safe operational filters.
 
@@ -1044,8 +1060,9 @@ def list_cycles(
     months and cycles that are not marked RENEWED. Callers can select a month
     explicitly or opt into all months for historical review.
     """
-    year = year or business_today(datetime.now(UTC)).year
-    conditions = ["c.renewal_year=?"]
+    today = business_today(datetime.now(UTC))
+    year = year or today.year
+    conditions = ["c.renewal_year=?", _ELIGIBLE_CYCLE_YEAR_SQL]
     params: list[Any] = [year]
     if active_members_only:
         conditions.append("m.status='ACTIVE'")
@@ -1068,11 +1085,11 @@ def list_cycles(
     if due_month is not None:
         if not 1 <= due_month <= 12:
             raise ValueError("月份必须在1至12之间")
-        conditions.append("c.due_month=?")
+        conditions.append(f"{_DUE_MONTH_SQL}=?")
         params.append(due_month)
-    elif not include_past and year == business_today(datetime.now(UTC)).year:
-        conditions.append("c.due_month>=? AND c.due_month<=12")
-        params.append(business_today(datetime.now(UTC)).month)
+    elif not include_past and year == today.year:
+        conditions.append(f"{_DUE_MONTH_SQL} BETWEEN ? AND 12")
+        params.append(today.month)
     if member_name and member_name.strip():
         conditions.append("m.name LIKE ?")
         params.append(f"%{member_name.strip()}%")
@@ -1083,14 +1100,14 @@ def list_cycles(
         "m.org_unit_id AS member_org_unit_id, m.development_org_unit_id AS member_development_org_unit_id, "
         f"{MEMBER_CLASS_NAME_SQL} AS member_class_name, "
         f"{MEMBER_GROUP_NAME_SQL} AS member_group_name, "
-        "m.join_date, c.due_month, c.phase, c.status, c.result, "
+        f"m.join_date, {_DUE_MONTH_SQL} AS due_month, c.phase, c.status, c.result, "
         "c.assigned_user_id, u.display_name AS assigned_user_name, c.completed_at, c.updated_at "
         "FROM renewal_cycles c JOIN members m ON m.id=c.member_id "
         f"JOIN org_units o ON o.id={MEMBER_RENEWAL_ORG_SQL} "
         "LEFT JOIN org_units imported_org ON imported_org.id=c.org_unit_id "
         "LEFT JOIN app_users u ON u.id=c.assigned_user_id WHERE "
         + " AND ".join(conditions)
-        + " ORDER BY c.due_month, c.id",
+        + " ORDER BY due_month, c.id",
         tuple(params),
     )
     allowed = accessible_org_ids(user_id)
@@ -1111,6 +1128,24 @@ def list_cycles(
             row["renewal_year"], row["due_month"], row["status"]
         )
         row["support_status"] = support_states[int(row["id"])]["code"]
+    pending = "PENDING_FIRST_CONTACT"
+    if include_rescheduled and (status == pending or not status and renewal_status != "RENEWED"):
+        coverage = _cycle_coverage(
+            user_id, year, org_unit_id=org_unit_id, member_name=member_name,
+            rescheduled_only=True, limit=None,
+        )
+        earliest_month = due_month if due_month is not None else today.month if not include_past and year == today.year else 1
+        latest_month = due_month if due_month is not None else 12
+        for item in coverage["rows"]:
+            month = item["due_month"]
+            if not item["can_create_cycle"] or not earliest_month <= month <= latest_month:
+                continue
+            rows.append({
+                **item, "id": -item["member_id"], "renewal_year": year, "status": pending,
+                "stage": determine_renewal_stage(year, month, pending),
+                "is_projection": True, "support_status": "NONE",
+            })
+        rows.sort(key=lambda row: (row["due_month"], row["id"]))
     return rows
 
 
@@ -1145,13 +1180,13 @@ def list_today_actions(
     if org_unit_id and allowed is not None and org_unit_id not in allowed:
         raise PermissionError("组织不在当前用户授权范围内")
 
-    conditions = ["c.renewal_year=?", "m.status='ACTIVE'"]
+    conditions = ["c.renewal_year=?", "m.status='ACTIVE'", _ELIGIBLE_CYCLE_YEAR_SQL]
     params: list[Any] = [year]
     if org_unit_id:
         conditions.append(f"{MEMBER_RENEWAL_ORG_SQL}=?")
         params.append(org_unit_id)
     rows = fetch_all(
-        "SELECT c.id, c.member_id, c.renewal_year, c.due_month, c.status, "
+        f"SELECT c.id, c.member_id, c.renewal_year, {_DUE_MONTH_SQL} AS due_month, c.status, "
         "c.assigned_user_id, u.display_name AS assigned_user_name, "
         "m.name AS member_name, "
         f"{MEMBER_RENEWAL_ORG_SQL} AS org_unit_id, o.name AS org_name, "
@@ -1378,7 +1413,8 @@ def _cycle_coverage(
     member_name: str | None = None,
     include_synced: bool = False,
     actionable_only: bool = True,
-    limit: int = 200,
+    limit: int | None = 200,
+    rescheduled_only: bool = False,
 ) -> dict[str, Any]:
     """Compare member master data with annual renewal-cycle coverage.
 
@@ -1389,6 +1425,13 @@ def _cycle_coverage(
     year = year or business_today(datetime.now(UTC)).year
     conditions = ["1=1"]
     params: list[Any] = [year]
+    if rescheduled_only:
+        conditions.append(
+            f"{_PROFILE_SCHEDULE_SQL} AND {_PROFILE_YEAR_SQL}=? AND m.status='ACTIVE' "
+            "AND c.id IS NULL AND EXISTS (SELECT 1 FROM renewal_cycles prior "
+            "WHERE prior.member_id=m.id AND prior.renewal_year<? AND prior.status<>'RENEWED')"
+        )
+        params.extend([year, year])
     if org_unit_id:
         conditions.append(f"{MEMBER_RENEWAL_ORG_SQL}=?")
         params.append(org_unit_id)
@@ -1401,10 +1444,11 @@ def _cycle_coverage(
         f"{MEMBER_CLASS_NAME_SQL} AS member_class_name, "
         f"{MEMBER_GROUP_NAME_SQL} AS member_group_name, "
         f"{MEMBER_RENEWAL_ORG_SQL} AS org_unit_id, o.name AS org_name, "
-        "c.id AS cycle_id, c.due_month, c.status AS cycle_status, c.updated_at "
+        f"c.id AS cycle_id, {_DUE_MONTH_SQL} AS due_month, c.status AS cycle_status, c.updated_at "
         "FROM members m "
         f"JOIN org_units o ON o.id={MEMBER_RENEWAL_ORG_SQL} "
         "LEFT JOIN renewal_cycles c ON c.member_id=m.id AND c.renewal_year=? "
+        f"AND {_ELIGIBLE_CYCLE_YEAR_SQL} "
         "WHERE " + " AND ".join(conditions) + " ORDER BY o.name, m.name, m.id",
         tuple(params),
     )
@@ -1753,6 +1797,13 @@ def update_cycle(
         )
     member_status_sync: dict[str, Any] = {"code": "NOT_APPLICABLE"}
     with transaction() as connection:
+        if status == "RENEWED" and cycle["status"] != "RENEWED":
+            profile = execute(
+                connection, "SELECT renewal_month FROM members WHERE id=?", (cycle["member_id"],)
+            ).fetchone()
+            schedule = _member_renewal_schedule(profile["renewal_month"]) if profile else None
+            if schedule and cycle["renewal_year"] >= schedule[0]:
+                fields["due_month"] = schedule[1]
         assignments = ", ".join(f"{key}=?" for key in fields)
         execute(connection, f"UPDATE renewal_cycles SET {assignments} WHERE id=?", (*fields.values(), cycle_id))
         if status and status != cycle["status"]:
@@ -1872,7 +1923,7 @@ def get_action_card(
     current = as_of or datetime.now(UTC)
     current_date = business_today(current)
     cycle = fetch_one(
-        "SELECT c.id, c.member_id, c.renewal_year, c.due_month, c.status, "
+        f"SELECT c.id, c.member_id, c.renewal_year, {_DUE_MONTH_SQL} AS due_month, c.status, "
         "c.result, c.assigned_user_id, u.display_name AS assigned_user_name, "
         "m.name AS member_name, m.join_date, m.study_start_date, m.membership_years, "
         "m.membership_years_overridden, "
@@ -2026,11 +2077,11 @@ def list_overview(user_id: int, year: int | None = None) -> dict[str, Any]:
     rows = fetch_all(
         "SELECT "
         f"{MEMBER_RENEWAL_ORG_SQL} AS org_unit_id, o.name AS org_name, "
-        "c.due_month, c.status, COUNT(*) AS count "
+        f"{_DUE_MONTH_SQL} AS due_month, c.status, COUNT(*) AS count "
         "FROM renewal_cycles c JOIN members m ON m.id=c.member_id "
         f"JOIN org_units o ON o.id={MEMBER_RENEWAL_ORG_SQL} "
-        "WHERE c.renewal_year=? AND (m.status='ACTIVE' OR c.status='RENEWED') "
-        f"GROUP BY {MEMBER_RENEWAL_ORG_SQL}, o.name, c.due_month, c.status",
+        f"WHERE c.renewal_year=? AND (m.status='ACTIVE' OR c.status='RENEWED') AND {_ELIGIBLE_CYCLE_YEAR_SQL} "
+        f"GROUP BY {MEMBER_RENEWAL_ORG_SQL}, o.name, {_DUE_MONTH_SQL}, c.status",
         (year,),
     )
     if allowed is not None:

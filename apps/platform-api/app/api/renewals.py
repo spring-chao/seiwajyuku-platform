@@ -179,6 +179,7 @@ def cycles(
             member_name=member_name,
             renewal_status=renewal_status.strip().upper(),
             include_past=include_past,
+            include_rescheduled=True,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
