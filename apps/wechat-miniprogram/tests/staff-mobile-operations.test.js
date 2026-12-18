@@ -56,7 +56,12 @@ assert.match(todayActionsWxml, /今日已完成/);
 assert.match(todayActionsWxml, /关键时间/);
 assert.match(memberSearchJs, /keyword=/);
 assert.match(memberSearchWxml, /手机号后4位/);
-assert.doesNotMatch(memberSearchWxml, /phone_masked/);
+for (const template of [memberSearchWxml, memberDetailWxml]) {
+  for (const field of ["shuku_name", "management_org_name", "class_name", "group_name", "phone_masked", "status_label"])
+    assert.ok(template.includes(field));
+  assert.doesNotMatch(template, /\.(phone|phone_last4|phone_ciphertext)\b/);
+}
+assert.doesNotMatch(memberSearchWxml, /contactPhone/);
 assert.match(memberDetailJs, /contact-access/);
 assert.match(memberDetailJs, /clearContact/);
 assert.match(memberDetailWxml, /记录关爱/);

@@ -23,6 +23,7 @@ from app.services.members import (
     get_member_change_history,
     get_member_detail,
     get_member_edit_profile,
+    member_visit_image,
     get_member_enterprise_detail,
     get_member_timeline,
     list_member_org_catalog,
@@ -494,6 +495,23 @@ def member_edit_profile(
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     return {"success": True, "data": data}
+
+
+class MemberVisitRequest(BaseModel):
+    recipient: Literal["CLASS_TEACHER", "DIRECTOR"]
+    confirmed: Literal[True]
+
+
+@router.post("/members/{member_id}/visit-image-data")
+def export_member_image(member_id: int, payload: MemberVisitRequest, response: Response,
+                        user: dict = Depends(require_permission("members:manage"))) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return {"success": True, "data": member_visit_image(member_id, user["id"], payload.recipient)}
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/members/{member_id}/change-history")

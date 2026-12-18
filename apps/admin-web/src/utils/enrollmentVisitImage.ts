@@ -322,6 +322,39 @@ export async function renderVisitImages(
   ) {
     throw new Error("完整资料未加载，请核对查看权限后重试");
   }
+  return drawVisitPages(data, buildVisitSections(data), "入塾申请走访资料", data.application.application_no);
+}
+
+export type MemberVisitData = Omit<EnrollmentVisitData, "application"> & {
+  application: Record<string, any>;
+};
+
+export function buildMemberSections(data: MemberVisitData) {
+  const a = data.application;
+  if (!a.phone || String(a.phone).includes("*")) throw new Error("请先核对完整手机号");
+  const fields = { ...a.enrollment_supplement, ...a, target_shuku_name: a.shuku_name,
+    referrer_org_unit_name: a.referrer_center };
+  const sections = buildVisitSections({ ...data, application: fields })
+    .filter(section => section.title !== "申请进度" && (a.financial_fields_editable || section.title !== "开票资料"));
+  for (const section of sections) {
+    section.fields = section.fields.filter(f => f.label !== "审核备注" &&
+      (a.financial_fields_editable || !["年销售额（万）", "利润率"].includes(f.label)));
+    for (const f of section.fields) if (f.label === "申请加入的塾") f.label = "所属塾";
+  }
+  sections[0].fields.push(field("隶属区", a.district), field("农历生日", a.birthday_lunar),
+    field("班级", a.class_org_name), field("小组", a.group_org_name),
+    field("状态", option(a.status, { ACTIVE: "在册", INACTIVE: "流失", SUSPENDED: "暂停" })),
+    field("续费月份", a.renewal_month), field("开始学习日期", a.study_start_date),
+    field("入塾年限", a.membership_years), field("当前志工任职", a.volunteer_names || a.current_volunteer_position_name, true));
+  return sections;
+}
+
+export function renderMemberImages(data: MemberVisitData) {
+  return drawVisitPages(data, buildMemberSections(data), "学员走访资料", data.application.name);
+}
+
+async function drawVisitPages(data: Omit<EnrollmentVisitData, "application">, sections: VisitSection[],
+  title: string, reference: string) {
   await document.fonts.ready;
   const measureCanvas = document.createElement("canvas");
   const measureContext = measureCanvas.getContext("2d");
@@ -329,7 +362,7 @@ export async function renderVisitImages(
   const font = '"Microsoft YaHei", "PingFang SC", sans-serif';
   measureContext.font = `22px ${font}`;
   const pages = layoutVisitSections(
-    buildVisitSections(data),
+    sections,
     value => measureContext.measureText(value).width
   );
   return Promise.all(
@@ -350,11 +383,11 @@ export async function renderVisitImages(
       ctx.fillRect(0, 0, 1000, 8);
       ctx.fillStyle = "#17352c";
       ctx.font = `bold 32px ${font}`;
-      ctx.fillText("入塾申请走访资料", 48, 66);
+      ctx.fillText(title, 48, 66);
       ctx.font = `18px ${font}`;
       ctx.fillStyle = "#64736d";
       ctx.fillText(
-        `${data.application.application_no} · 第 ${index + 1}/${pages.length} 张`,
+        `${reference} · 第 ${index + 1}/${pages.length} 张`,
         48,
         102
       );

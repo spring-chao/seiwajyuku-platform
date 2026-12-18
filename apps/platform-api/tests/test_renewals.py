@@ -1494,12 +1494,18 @@ def test_pending_renewal_follows_member_month_and_year():
     assert not any(row["count"] for row in list_overview(admin_id, 2099)["rows"]
                    if row["org_unit_id"] == filters["org_unit_id"] and row["due_month"] == 12)
     assert list_cycles(admin_id, 2100, due_month=11, **filters) == []
+    def march_total():
+        return sum(row["count"] for row in list_overview(admin_id, 2100)["rows"]
+                   if row["org_unit_id"] == filters["org_unit_id"] and row["due_month"] == 3)
+    before = march_total()
+    assert before >= 1
     projected, = list_cycles(admin_id, 2100, due_month=3, **filters)
     assert projected["is_projection"] and projected["member_id"] == member_id
     assert fetch_one("SELECT due_month FROM renewal_cycles WHERE id=?", (cycle_id,))["due_month"] == 11
     new_id = create_cycle_from_member(
         member_id, admin_id, renewal_year=2100, confirmation="确认从学员主档建立续费周期",
     )
+    assert march_total() == before
     new_row, = list_cycles(admin_id, 2100, due_month=3, **filters)
     assert new_row["id"] == new_id and not new_row.get("is_projection")
 
@@ -1858,3 +1864,15 @@ def test_renewal_assignee_requires_manage_permission_and_matching_scope() -> Non
     assert admin["id"] in {candidate["id"] for candidate in candidates}
     assert read_only_assignee not in {candidate["id"] for candidate in candidates}
     assert out_of_scope_assignee not in {candidate["id"] for candidate in candidates}
+
+
+def test_overview_includes_active_profile_without_target_year_cycle():
+    member_id, cycle_id, admin_id = _status_sync_fixture("ACTIVE")
+    def count():
+        return sum(r["count"] for r in list_overview(admin_id, 2101)["rows"]
+                   if r["org_unit_id"] == "renewal-status-center" and r["due_month"] == 6)
+    baseline = count()
+    update_member(admin_id, member_id, {"renewal_month": "2101-06", "renewal_month_overridden": True})
+    assert count() == baseline + 1
+    update_member(admin_id, member_id, {"status": "SUSPENDED"})
+    assert count() == baseline

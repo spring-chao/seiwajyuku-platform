@@ -1229,6 +1229,57 @@ def _member_query_scope(
     return rows, allowed, rows_by_id, children, scope_ids
 
 
+def member_org_labels(page_rows, rows_by_id=None):
+    """Use the same organization hierarchy for already scoped member rows."""
+    if rows_by_id is None:
+        rows_by_id = {str(row["id"]): row for row in _member_org_rows()}
+    shuku_ids = {
+        str(row["id"])
+        for row in rows_by_id.values()
+        if str(row.get("unit_type") or "").upper() == "ROOT"
+        and (
+            row.get("parent_id") == JIANGNAN_ROOT_ORG_UNIT_ID
+            or str(row.get("unit_code") or "").upper()
+            in {"SZ_ROOT", "CZ_ROOT", "WX_ROOT"}
+        )
+    }
+
+    def nearest_shuku_id(org_id: str) -> str | None:
+        current = rows_by_id.get(org_id)
+        seen: set[str] = set()
+        while current and str(current["id"]) not in seen:
+            current_id = str(current["id"])
+            seen.add(current_id)
+            if current_id in shuku_ids:
+                return current_id
+            current = rows_by_id.get(str(current.get("parent_id"))) if current.get("parent_id") else None
+        return None
+
+    def management_for(row: dict[str, Any]) -> dict[str, Any] | None:
+        primary = rows_by_id.get(str(row["org_unit_id"]))
+        if primary and primary.get("unit_type") in MEMBER_MANAGEMENT_UNIT_TYPES:
+            return primary
+        class_row = rows_by_id.get(str(row.get("class_org_unit_id"))) if row.get("class_org_unit_id") else None
+        if class_row and class_row.get("parent_id") in rows_by_id:
+            parent = rows_by_id[str(class_row["parent_id"])]
+            if parent.get("unit_type") in MEMBER_MANAGEMENT_UNIT_TYPES:
+                return parent
+        return None
+
+    items: list[dict[str, Any]] = []
+    for row in page_rows:
+        item = dict(row)
+        shuku_id = nearest_shuku_id(str(row["org_unit_id"]))
+        shuku = rows_by_id.get(shuku_id) if shuku_id else None
+        management = management_for(row)
+        item["shuku_org_unit_id"] = shuku_id
+        item["shuku_name"] = shuku.get("name") if shuku else None
+        item["management_org_unit_id"] = management.get("id") if management else None
+        item["management_org_name"] = management.get("name") if management else None
+        items.append(item)
+    return items
+
+
 def list_members_page(
     user_id: int,
     *,
@@ -1375,50 +1426,7 @@ def list_members_page(
     )
     page_rows = fetch_all(select_sql, (*params, int(page_size), offset))
 
-    shuku_ids = {
-        str(row["id"])
-        for row in rows_by_id.values()
-        if str(row.get("unit_type") or "").upper() == "ROOT"
-        and (
-            row.get("parent_id") == JIANGNAN_ROOT_ORG_UNIT_ID
-            or str(row.get("unit_code") or "").upper()
-            in {"SZ_ROOT", "CZ_ROOT", "WX_ROOT"}
-        )
-    }
-
-    def nearest_shuku_id(org_id: str) -> str | None:
-        current = rows_by_id.get(org_id)
-        seen: set[str] = set()
-        while current and str(current["id"]) not in seen:
-            current_id = str(current["id"])
-            seen.add(current_id)
-            if current_id in shuku_ids:
-                return current_id
-            current = rows_by_id.get(str(current.get("parent_id"))) if current.get("parent_id") else None
-        return None
-
-    def management_for(row: dict[str, Any]) -> dict[str, Any] | None:
-        primary = rows_by_id.get(str(row["org_unit_id"]))
-        if primary and primary.get("unit_type") in MEMBER_MANAGEMENT_UNIT_TYPES:
-            return primary
-        class_row = rows_by_id.get(str(row.get("class_org_unit_id"))) if row.get("class_org_unit_id") else None
-        if class_row and class_row.get("parent_id") in rows_by_id:
-            parent = rows_by_id[str(class_row["parent_id"])]
-            if parent.get("unit_type") in MEMBER_MANAGEMENT_UNIT_TYPES:
-                return parent
-        return None
-
-    items: list[dict[str, Any]] = []
-    for row in page_rows:
-        item = dict(row)
-        shuku_id = nearest_shuku_id(str(row["org_unit_id"]))
-        shuku = rows_by_id.get(shuku_id) if shuku_id else None
-        management = management_for(row)
-        item["shuku_org_unit_id"] = shuku_id
-        item["shuku_name"] = shuku.get("name") if shuku else None
-        item["management_org_unit_id"] = management.get("id") if management else None
-        item["management_org_name"] = management.get("name") if management else None
-        items.append(item)
+    items = member_org_labels(page_rows, rows_by_id)
     total_pages = (total + int(page_size) - 1) // int(page_size) if total else 0
     return {
         "items": items,
@@ -1467,6 +1475,7 @@ def search_members(
     phone: str | None = None,
     phone_last4: str | None = None,
     limit: int = 20,
+    with_org_labels: bool = False,
 ) -> list[dict[str, Any]]:
     """Search members with the same scope and relation rules as member views."""
     name = (name or "").strip()
@@ -1496,6 +1505,7 @@ def search_members(
     rows = fetch_all(
         "SELECT m.id, m.name, m.org_unit_id, o.name AS org_name, m.status, "
         "m.phone_masked, m.join_date, "
+        f"{CURRENT_STUDY_CLASS_ID_SQL} AS class_org_unit_id, "
         f"{CURRENT_STUDY_CLASS_NAME_SQL} AS class_name, "
         f"{CURRENT_STUDY_GROUP_NAME_SQL} AS group_name "
         "FROM members m JOIN org_units o ON o.id=m.org_unit_id WHERE "
@@ -1513,6 +1523,7 @@ def search_members(
         scoped_org = fetch_one("SELECT name FROM org_units WHERE id=?", (scoped_org_id,))
         result.append(
             {
+                **({"class_org_unit_id": row["class_org_unit_id"]} if with_org_labels else {}),
                 "member_id": int(row["id"]),
                 "name": row["name"],
                 "org_unit_id": scoped_org_id,
@@ -1524,7 +1535,7 @@ def search_members(
                 "join_date": row["join_date"],
             }
         )
-    return result
+    return member_org_labels(result) if with_org_labels and result else result
 
 
 def reveal_contact(
@@ -1603,7 +1614,7 @@ def reveal_contact(
     return {"name": member["name"], "phone": phone, "expires_in": "60秒"}
 
 
-def get_member_detail(member_id: int, actor_user_id: int) -> dict[str, Any]:
+def get_member_detail(member_id: int, actor_user_id: int, *, mobile_profile: bool = False) -> dict[str, Any]:
     """返回学长基本资料，手机号脱敏，不含企业敏感财务数据。
 
     完整手机号须经过 reveal_contact（任务用途控制）。
@@ -1616,6 +1627,7 @@ def get_member_detail(member_id: int, actor_user_id: int) -> dict[str, Any]:
         "SELECT m.id, m.name, m.org_unit_id, o.name AS org_name, "
         "m.phone_masked, m.phone_last4, "
         "m.gender, m.birthday, m.district, "
+        f"{CURRENT_STUDY_CLASS_ID_SQL} AS class_org_unit_id, "
         f"{CURRENT_STUDY_CLASS_NAME_SQL} AS class_name, "
         f"{CURRENT_STUDY_GROUP_NAME_SQL} AS group_name, m.class_committee_name, m.join_date, "
         "m.study_start_date, m.membership_years, m.membership_years_overridden, m.renewal_month, m.status, m.position, "
@@ -1646,6 +1658,9 @@ def get_member_detail(member_id: int, actor_user_id: int) -> dict[str, Any]:
         member["membership_years_overridden"],
     )
     result.pop("membership_years_overridden", None)
+    if mobile_profile:
+        result = member_org_labels([result])[0]
+    result.pop("class_org_unit_id", None)
     return result
 
 
@@ -1771,6 +1786,29 @@ def get_member_edit_profile(member_id: int, actor_user_id: int) -> dict[str, Any
             source.pop(key, None)
     profile["enrollment_supplement"] = source
     return profile
+
+
+def member_visit_image(member_id: int, actor_user_id: int, recipient: str) -> dict:
+    profile = get_member_edit_profile(member_id, actor_user_id)
+    if not profile.get("phone"):
+        raise ValueError("学员未维护手机号，请先补充并保存")
+    user = user_context(actor_user_id)
+    purpose = {"CLASS_TEACHER": "班主任走访面聊", "DIRECTOR": "董事走访面聊"}[recipient]
+    org = fetch_one("SELECT name FROM org_units WHERE id=?", (profile["org_unit_id"],))
+    from app.services.volunteer_positions import get_member_volunteer_services
+    roles = get_member_volunteer_services(member_id).get("roles") or []
+    profile["volunteer_names"] = "、".join(" · ".join(filter(None, (
+        role.get("position_name"), role.get("service_unit_name") or role.get("scope_name")
+    ))) for role in roles)
+    profile = member_org_labels([profile])[0]
+    profile["org_unit_name"] = profile.get("management_org_name") or (org or {}).get("name")
+    with transaction() as connection:
+        write_audit(connection, actor_user_id=actor_user_id, action="members.profile.visit_image_export",
+                    resource_type="member", resource_id=str(member_id), org_unit_id=profile["org_unit_id"],
+                    purpose=purpose, after={"format": "PNG", "recipient": recipient, "unmasked": True,
+                                            "financial": profile["financial_fields_editable"]})
+    return {"application": profile, "purpose": purpose, "exported_at": datetime.now(UTC).isoformat(),
+            "exported_by": user.get("display_name") or user.get("username") or str(actor_user_id)}
 
 
 def get_member_change_history(

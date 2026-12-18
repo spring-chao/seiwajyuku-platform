@@ -309,6 +309,9 @@ def test_staff_mobile_v1_high_frequency_closed_loop_and_live_iam2_scope() -> Non
         assert detail.status_code == 200, detail.text
         detail_data = detail.json()["data"]
         assert {"member", "learning", "care", "renewal", "volunteer_roles", "actions"}.issubset(detail_data)
+        for key in ("phone_masked", "status_label", "management_org_name", "shuku_name", "class_name", "group_name"):
+            assert detail_data["member"][key] == search_data[0][key]
+        assert detail_data["member"]["phone_masked"].endswith(last4)
         assert detail_data["actions"]["can_record_care"] is True
         assert detail_data["actions"]["can_reveal_contact"] is True
         assert fixture["focal_phone"] not in json.dumps(detail_data, ensure_ascii=False)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { renderMemberImages } from "@/utils/enrollmentVisitImage";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   ElMessage,
@@ -19,6 +20,7 @@ import {
   createMember,
   getLunarBirthdayMonths,
   getMemberEditProfile,
+  getMemberVisitImage,
   getMembers,
   getOrgUnits,
   applyMemberRosterWorkbook,
@@ -652,6 +654,55 @@ function openCreate() {
   dialogVisible.value = true;
 }
 
+const savedProfile = ref("");
+const imageDialogVisible = ref(false);
+const imageRecipient = ref<"CLASS_TEACHER" | "DIRECTOR">("CLASS_TEACHER");
+const imageLoading = ref(false);
+const imageUrls = ref<string[]>([]);
+let imageVersion = 0;
+function clearVisitImages() {
+  imageVersion++;
+  imageUrls.value.forEach(url => URL.revokeObjectURL(url));
+  imageUrls.value = [];
+}
+watch([imageDialogVisible, imageRecipient], clearVisitImages, { flush: "sync" });
+watch([dialogVisible, editingMemberId], () => {
+  imageDialogVisible.value = false;
+  savedProfile.value = "";
+}, { flush: "sync" });
+onUnmounted(clearVisitImages);
+function openVisitImage() {
+  if (savedProfile.value !== JSON.stringify(form)) {
+    ElMessage.warning("资料有未保存的修改，请先保存变更再生成图片");
+    return;
+  }
+  imageDialogVisible.value = true;
+}
+async function generateVisitImage() {
+  const id = editingMemberId.value;
+  if (!id || imageLoading.value || !imageDialogVisible.value) return;
+  imageLoading.value = true;
+  const version = ++imageVersion;
+  try {
+    const result = await getMemberVisitImage(id, imageRecipient.value);
+    if (version !== imageVersion) return;
+    const blobs = await renderMemberImages(result.data);
+    if (version === imageVersion) imageUrls.value = blobs.map(blob => URL.createObjectURL(blob));
+  } catch (error) {
+    if (version === imageVersion) ElMessage.error(errorText(error));
+  } finally {
+    imageLoading.value = false;
+  }
+}
+function downloadVisitImages() {
+  imageUrls.value.forEach((url, i) => {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = form.name + "-走访资料" + (imageUrls.value.length > 1 ? "-" + (i + 1) : "") + ".png";
+    link.click();
+  });
+}
+
 async function openEdit(row: any) {
   volunteerWorkspaceLoader.begin();
   volunteerAppointmentsLoaded.value = false;
@@ -723,6 +774,7 @@ async function openEdit(row: any) {
   editProfileLoading.value = true;
   try {
     const profile = await getMemberEditProfile(row.id);
+    if (editingMemberId.value !== row.id || !dialogVisible.value) return;
     const data = profile.data;
     financialFieldsEditable.value = data.financial_fields_editable;
     Object.assign(form, {
@@ -794,6 +846,7 @@ async function openEdit(row: any) {
     originalClassOrgUnitId.value = data.class_org_unit_id || "";
     originalGroupOrgUnitId.value = data.group_org_unit_id || "";
     editPhoneReady.value = true;
+    savedProfile.value = JSON.stringify(form);
     void loadMemberVolunteerWorkspace(row.id);
   } catch (error) {
     ElMessage.error(errorText(error));
@@ -2086,12 +2139,51 @@ onMounted(async () => {
     </el-dialog>
 
     <el-dialog
+      v-model="imageDialogVisible"
+      title="走访资料图片"
+      width="min(760px, 94vw)"
+      destroy-on-close
+    >
+      <p>图片包含完整手机号和有权查看的已保存资料，用于班主任或董事走访面聊。</p>
+      <el-radio-group
+        v-model="imageRecipient"
+        :disabled="imageLoading"
+        aria-label="走访资料接收人"
+      >
+        <el-radio-button value="CLASS_TEACHER">班主任</el-radio-button>
+        <el-radio-button value="DIRECTOR">董事</el-radio-button>
+      </el-radio-group>
+      <div style="max-height:55vh;overflow:auto;margin-top:16px" v-loading="imageLoading">
+        <img
+          v-for="(url, index) in imageUrls"
+          :key="url"
+          :src="url" style="width:100%;display:block"
+          :alt="`走访资料第${index + 1}张`"
+        />
+      </div>
+      <template #footer>
+        <el-button @click="imageDialogVisible = false">关闭</el-button>
+        <el-button
+          v-if="!imageUrls.length"
+          type="primary"
+          :loading="imageLoading"
+          @click="generateVisitImage"
+          >确认用途并生成图片</el-button
+        >
+        <el-button v-else type="primary" @click="downloadVisitImages"
+          >下载 PNG 图片</el-button
+        >
+      </template>
+    </el-dialog>
+    <el-dialog
       v-model="dialogVisible"
       @close="handleMemberDialogClosed"
       :title="editingMemberId ? '编辑学员' : '新增学员'"
       width="1180px"
       class="member-dialog"
     >
+      <el-button v-if="editingMemberId" type="primary" plain style="float:right"
+        :disabled="!editPhoneReady || saving || editProfileLoading" @click="openVisitImage">保存为图片</el-button>
       <p class="form-hint">
         {{
           editingMemberId
