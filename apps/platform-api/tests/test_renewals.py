@@ -1477,6 +1477,33 @@ def test_followup_uses_current_member_status_without_losing_cycle():
     assert fetch_one("SELECT member_id FROM renewal_cycles WHERE id=?", (cycle_id,))["member_id"] == member_id
 
 
+def test_pending_renewal_follows_member_month_and_year():
+    from app.services.renewals import get_action_card, list_overview
+
+    member_id, cycle_id, admin_id = _status_sync_fixture("ACTIVE")
+    name = fetch_one("SELECT name FROM members WHERE id=?", (member_id,))["name"]
+    filters = dict(member_name=name, org_unit_id="renewal-status-center", include_rescheduled=True)
+    update_member(admin_id, member_id, {"renewal_month": "2099-12", "renewal_month_overridden": True})
+    assert list_cycles(admin_id, 2099, due_month=11, **filters) == []
+    row, = list_cycles(admin_id, 2099, due_month=12, **filters)
+    assert row["id"] == cycle_id
+    assert get_action_card(cycle_id, admin_id)["cycle"]["due_month"] == 12
+
+    update_member(admin_id, member_id, {"renewal_month": "2100-03", "renewal_month_overridden": True})
+    assert list_cycles(admin_id, 2099, **filters) == []
+    assert not any(row["count"] for row in list_overview(admin_id, 2099)["rows"]
+                   if row["org_unit_id"] == filters["org_unit_id"] and row["due_month"] == 12)
+    assert list_cycles(admin_id, 2100, due_month=11, **filters) == []
+    projected, = list_cycles(admin_id, 2100, due_month=3, **filters)
+    assert projected["is_projection"] and projected["member_id"] == member_id
+    assert fetch_one("SELECT due_month FROM renewal_cycles WHERE id=?", (cycle_id,))["due_month"] == 11
+    new_id = create_cycle_from_member(
+        member_id, admin_id, renewal_year=2100, confirmation="确认从学员主档建立续费周期",
+    )
+    new_row, = list_cycles(admin_id, 2100, due_month=3, **filters)
+    assert new_row["id"] == new_id and not new_row.get("is_projection")
+
+
 def test_live_renewed_reactivates_inactive_member_with_history_and_audit() -> None:
     member_id, cycle_id, admin_id = _status_sync_fixture("INACTIVE")
 
