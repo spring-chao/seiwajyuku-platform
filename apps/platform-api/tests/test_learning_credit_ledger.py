@@ -577,8 +577,8 @@ def test_course_completion_fact_and_plan_rule_version_gate() -> None:
     assert repeated["idempotent"] is True
     assert fetch_one(
         "SELECT COUNT(*) AS n FROM learning_credit_entries "
-        "WHERE source_type IN ('STUDY_MEETING_ATTENDANCE', 'STUDY_MEETING_COURSE') "
-        "AND source_id IN (?, ?)",
+        "WHERE (source_type='STUDY_MEETING_ATTENDANCE' AND source_id=?) "
+        "OR (source_type='STUDY_MEETING_COURSE' AND source_id=?)",
         (str(session["id"]), str(fetch_one("SELECT id FROM study_meeting_courses WHERE study_meeting_session_id=?", (session["id"],))["id"])),
     )["n"] == 4
 

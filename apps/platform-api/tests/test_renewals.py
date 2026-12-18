@@ -1462,6 +1462,21 @@ def _status_sync_fixture(member_status: str) -> tuple[int, int, int]:
     return int(member_id), int(cycle_id), int(admin["id"])
 
 
+def test_followup_uses_current_member_status_without_losing_cycle():
+    from app.services.renewals import list_stage_board
+
+    member_id, cycle_id, admin_id = _status_sync_fixture("ACTIVE")
+    name = fetch_one("SELECT name FROM members WHERE id=?", (member_id,))["name"]
+    filters = dict(member_name=name, org_unit_id="renewal-status-center")
+    assert [row["id"] for row in list_cycles(admin_id, 2099, due_month=11, **filters)] == [cycle_id]
+    with transaction() as connection:
+        execute(connection, "UPDATE members SET status='INACTIVE' WHERE id=?", (member_id,))
+    for mode in ("UNRENEWED", "ALL"):
+        assert list_cycles(admin_id, 2099, due_month=11, renewal_status=mode, **filters) == []
+    assert list_stage_board(admin_id, 2099, **filters) == []
+    assert fetch_one("SELECT member_id FROM renewal_cycles WHERE id=?", (cycle_id,))["member_id"] == member_id
+
+
 def test_live_renewed_reactivates_inactive_member_with_history_and_audit() -> None:
     member_id, cycle_id, admin_id = _status_sync_fixture("INACTIVE")
 

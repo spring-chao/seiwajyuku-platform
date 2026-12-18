@@ -160,19 +160,19 @@ def test_posted_resubmission_unchanged_does_not_duplicate_credit(monkeypatch,tmp
     assert _review_post(second)['credit_settlement']['status']=='POSTED'
 
 
-def test_posted_resubmission_remove_readd_and_repeat_apply_only_differences(monkeypatch,tmp_path):
+def test_posted_resubmission_remove_readd_preserves_awarded_points(monkeypatch,tmp_path):
     f,first=prepared();_automatic_flags(monkeypatch)
     assert _review_post(first)['credit_settlement']['status']=='POSTED'
     original=fetch_one("SELECT * FROM learning_credit_entries WHERE idempotency_key=?",
                        (f"GROUP_MEETING:{f['other_member_id']}:{f['learning_cycle_id']}",))
     second=_resubmit(f,monkeypatch,tmp_path,cross=[])
     preview=meeting_credit_preview(actor_user_id=_admin_id(),session_id=second['id'])
-    assert preview['adjustments'][0]['member_id']==f['other_member_id']
-    assert preview['adjustments'][0]['points']<0
+    assert preview['adjustments'] == []
+    assert preview['totals']['proposed_points'] == 0
     assert _review_post(second)['credit_settlement']['status']=='POSTED'
     assert _review_post(second)['credit_settlement']['status']=='POSTED'
     total=fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(f['other_member_id'],))['n']
-    assert float(total)==0
+    assert float(total)==float(original["points"])
     third=_resubmit(f,monkeypatch,tmp_path)
     assert _review_post(third)['credit_settlement']['status']=='POSTED'
     assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(f['other_member_id'],))['n'])==float(original['points'])
@@ -185,14 +185,14 @@ def test_posted_resubmission_course_removed_keeps_attendance_and_readds_once(mon
     second=_resubmit(f,monkeypatch,tmp_path,courses=[])
     d=_review_post(second)
     assert d['credit_settlement']['status']=='POSTED',d['credit_settlement']
-    assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(f['member_id'],))['n'])==4
+    assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(f['member_id'],))['n'])==44
     third=_resubmit(f,monkeypatch,tmp_path,courses=['OPERATOR_VIDEO'])
     d=_review_post(third)
     assert d['credit_settlement']['status']=='POSTED',d['credit_settlement']
     assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(f['member_id'],))['n'])==44
 
 
-def test_resubmission_preserves_other_group_credit_until_last_participation_removed(monkeypatch,tmp_path):
+def test_resubmission_preserves_credit_after_last_participation_removed(monkeypatch,tmp_path):
     f,first=prepared();_automatic_flags(monkeypatch)
     assert _review_post(first)['credit_settlement']['status']=='POSTED'
     with transaction() as c:
@@ -209,7 +209,7 @@ def test_resubmission_preserves_other_group_credit_until_last_participation_remo
     removed=_resubmit(other,monkeypatch,tmp_path,home=[],cross=[f['member_id']])
     done=_review_post(removed)
     assert done['credit_settlement']['status']=='POSTED',done['credit_settlement']
-    assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(f['other_member_id'],))['n'])==0
+    assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(f['other_member_id'],))['n'])==4
 
 
 def test_replaced_meeting_cannot_post_stale_approved_preview(monkeypatch,tmp_path):
@@ -232,16 +232,58 @@ def test_replaced_meeting_cannot_post_stale_approved_preview(monkeypatch,tmp_pat
     assert fetch_one('SELECT COUNT(*) n FROM learning_credit_entries WHERE member_id=?',(f['other_member_id'],))['n']==0
 
 
-def test_partial_difference_posting_retries_without_repeating_deductions(monkeypatch,tmp_path):
+def test_resubmission_only_awards_new_attendee(monkeypatch, tmp_path):
+    f, _ = prepared()
+    _automatic_flags(monkeypatch)
+    first = _resubmit(f, monkeypatch, tmp_path, cross=[])
+    assert _review_post(first)['credit_settlement']['status'] == 'POSTED'
+    second = _resubmit(f, monkeypatch, tmp_path)
+    preview = meeting_credit_preview(actor_user_id=_admin_id(), session_id=second['id'])
+    assert {row['member_id']: row['expected_points'] for row in preview['members']} == {
+        f['member_id']: 0, f['other_member_id']: 4,
+    }
+    assert preview['totals']['proposed_points'] == 4
+    assert _review_post(second)['credit_settlement']['status'] == 'POSTED'
+    assert _review_post(second)['credit_settlement']['status'] == 'POSTED'
+    for member_id in (f['member_id'], f['other_member_id']):
+        assert fetch_one("SELECT COUNT(*) AS n FROM learning_credit_entries WHERE member_id=?", (member_id,))['n'] == 1
+
+
+def test_resubmission_restores_legacy_deduction_once(monkeypatch, tmp_path):
+    import hashlib
+
+    f, first = prepared()
+    _automatic_flags(monkeypatch)
+    assert _review_post(first)['credit_settlement']['status'] == 'POSTED'
+    key = f"GROUP_MEETING:{f['member_id']}:{f['learning_cycle_id']}"
+    original = fetch_one("SELECT * FROM learning_credit_entries WHERE idempotency_key=?", (key,))
+    removed = _resubmit(f, monkeypatch, tmp_path, home=[])
+    with transaction() as connection:
+        _insert_entry(connection, {
+            **original, 'points': -4, 'rule_snapshot': {},
+            'idempotency_key': f"SMR:{removed['id']}:{hashlib.sha256(key.encode()).hexdigest()}",
+        }, status='POSTED', actor_user_id=_admin_id())
+    restored = _resubmit(f, monkeypatch, tmp_path)
+    assert _review_post(restored)['credit_settlement']['status'] == 'POSTED'
+    assert _review_post(restored)['credit_settlement']['status'] == 'POSTED'
+    assert float(fetch_one("SELECT SUM(points) AS n FROM learning_credit_entries WHERE member_id=?",
+                           (f['member_id'],))['n']) == 4
+
+
+def test_partial_resubmission_retries_only_new_course_awards(monkeypatch,tmp_path):
     from app.services import learning_credits as credits
-    f,first=prepared(course=True);_automatic_flags(monkeypatch)
-    assert _review_post(first)['credit_settlement']['status']=='POSTED'
-    second=_resubmit(f,monkeypatch,tmp_path,courses=[])
+    f,first=prepared(course=True)
+    _automatic_flags(monkeypatch)
+    attendance = _resubmit(f,monkeypatch,tmp_path,courses=[])
+    assert _review_post(attendance)['credit_settlement']['status']=='POSTED'
+    second=_resubmit(f,monkeypatch,tmp_path,courses=['OPERATOR_VIDEO'])
+    preview = meeting_credit_preview(actor_user_id=_admin_id(), session_id=second['id'])
+    assert preview['totals']['proposed_points'] == 80
     original=credits._insert_entry
     attempts=0
     def interrupted(connection,item,**kwargs):
         nonlocal attempts
-        if item['idempotency_key'].startswith('SMR:'):
+        if item['idempotency_key'].startswith('COURSE:'):
             attempts+=1
             if attempts==2:raise RuntimeError('synthetic interrupted adjustment')
         return original(connection,item,**kwargs)
@@ -251,7 +293,7 @@ def test_partial_difference_posting_retries_without_repeating_deductions(monkeyp
     assert _review_post(second)['credit_settlement']['status']=='POSTED'
     assert _review_post(second)['credit_settlement']['status']=='POSTED'
     for mid in [f['member_id'],f['other_member_id']]:
-        assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(mid,))['n'])==4
+        assert float(fetch_one('SELECT SUM(points) n FROM learning_credit_entries WHERE member_id=?',(mid,))['n'])==44
 
 
 def test_unsubmitted_drafts_are_hidden_from_formal_records_and_exports():
