@@ -47,8 +47,8 @@ test("teaching goals advance one at a time after a saved response or deferral", 
   assert.equal(writes[0].decision, "later");
   assert.equal(component.data.question.code, "current-question");
   assert.equal(component.data.progress, 2);
-  await component.submit(action("no"));
-  assert.equal(writes[1].decision, "no");
+  await component.submit(action("yes"));
+  assert.equal(writes[1].decision, "yes");
   assert.equal(component.data.question, null);
 });
 
@@ -88,10 +88,10 @@ test("monthly automatic reminder is separate from manual self-assessment", async
   assert.equal(next.data.completed, 1);
   assert.equal(next.data.incomplete, 0);
   next.editGoal({ currentTarget: { dataset: { key: "g" } } });
-  await next.submit(action("no"));
-  assert.equal(next.data.completed, 0);
-  assert.equal(next.data.incomplete, 1);
-  assert.equal(next.data.items[0].achieved, false);
+  await next.submit(action("later"));
+  assert.equal(next.data.completed, 1);
+  assert.equal(next.data.incomplete, 0);
+  assert.equal(next.data.items[0].achieved, true);
   next.close();
   item.reminder_slot = "2027-01";
   await next.loadGoals();
@@ -134,7 +134,28 @@ test("automatic questions stay neutral, manual updates reflect only saved answer
   await component.loadGoals(true);
   for (const item of items) {
     component.editGoal({ currentTarget: { dataset: { key: item.key } } });
-    assert.equal(component.data.selection, ["", "yes", "no"][item.key]);
+    assert.equal(component.data.selection, ["", "yes", ""][item.key]);
     component.close();
   }
+});
+
+test("稍后填写 keeps an unanswered goal open for a later manual completion", async () => {
+  const template = readFileSync(require.resolve("../components/teaching-goals/index.wxml"), "utf8");
+  assert.match(template, /data-decision="later" bindtap="submit">稍后填写/);
+  assert.doesNotMatch(template, /未完成|跳过本项|data-decision="no"/);
+  const writes = [];
+  const component = createComponent(async (path, options) => {
+    if (options.method === "PUT") writes.push(options.data.decision);
+    return { data: [{ key: "a", achieved: null }] };
+  });
+  await component.loadGoals(true);
+  const event = { currentTarget: { dataset: { key: "a" } } };
+  component.editGoal(event);
+  await component.submit(action("later"));
+  assert.equal(component.data.items[0].achieved, null);
+  component.editGoal(event);
+  assert.equal(component.data.selection, "");
+  await component.submit(action("yes"));
+  assert.deepEqual(writes, ["later", "yes"]);
+  assert.equal(component.data.completed, 1);
 });
