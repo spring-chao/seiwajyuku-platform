@@ -63,7 +63,7 @@ Component({
     },
     editGoal(event) {
       const question = this.data.items.find(item => item.key === event.currentTarget.dataset.key);
-      if (question) this.setData({ question, error: "", selection: question.achieved === true ? "yes" : question.achieved === false ? "no" : "" });
+      if (question) this.setData({ question, error: "", selection: question.achieved === true ? "yes" : "" });
     },
     close() {
       if (this.data.saving) return;
@@ -74,6 +74,7 @@ Component({
       const { question, saving } = this.data;
       if (!question || saving) return;
       const { decision } = event.currentTarget.dataset;
+      if (decision !== "yes" && decision !== "later") return;
       this.setData({ saving: true, error: "" });
       try {
         await request(endpoint + "/response", {
@@ -85,7 +86,7 @@ Component({
           this.nextQuestion();
         } else {
           const items = this.data.items.map(item =>
-            item.key === question.key ? { ...item, achieved: decision === "yes" } : item
+            item.key === question.key && decision === "yes" ? { ...item, achieved: true } : item
           );
           this.setData({ ...progressFor(items), question: null });
         }
