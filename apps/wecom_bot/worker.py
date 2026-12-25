@@ -72,7 +72,7 @@ class Worker:
             if not cached or cached[0] != binding.operator or cached[1].expires <= monotonic():
                 self.sessions[uid] = (binding.operator, Session())
             session = self.sessions[uid][1]
-            api = Platform(self.http, binding, self.client_id, self.secret, session.sid)
+            api = Platform(self.http, binding, self.client_id, self.secret, session.sid, clock=self.clock)
             api.verify()
 
             def check_binding():
@@ -108,7 +108,7 @@ class Worker:
             return UNAVAILABLE
 
     def _notification(self, binding, row):
-        api = Platform(self.http, binding, self.client_id, self.secret, uuid4().hex)
+        api = Platform(self.http, binding, self.client_id, self.secret, uuid4().hex, clock=self.clock)
         api.verify()
         if row["kind"] == "call":
             return "回访提醒\n" + label(api.member("summary", row["member_id"]))

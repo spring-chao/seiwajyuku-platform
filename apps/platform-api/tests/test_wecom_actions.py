@@ -285,7 +285,11 @@ def test_durable_schedule_and_private_delivery(pilot):
     asyncio.run(p.worker.dispatch(send))
     asyncio.run(p.worker.dispatch(send))
     assert [s[0] for s in sent] == ["甲", "甲"]
-    assert "简报" in sent[0][1] and "演练小陈" in sent[1][1]
+    assert "简报" in sent[0][1] and "2027-01-01" in sent[0][1] and "演练小陈" in sent[1][1]
+    p.clock[0] += timedelta(days=1)
+    asyncio.run(p.worker.dispatch(send))
+    asyncio.run(p.worker.dispatch(send))
+    assert len(sent) == 3 and "2027-01-02" in sent[2][1]
     listing = p.ask("我的提醒")
     assert "运营简报" in listing and "回访提醒" not in listing
     remove = "取消提醒" + listing.split()[0]

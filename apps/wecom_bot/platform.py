@@ -57,9 +57,10 @@ def load_bindings(path: Path, bot_id: str, corp_id: str) -> dict[str, Binding]:
 
 class Platform:
     def __init__(self, http: httpx.Client, binding: Binding, client_id: str,
-                 client_secret: str, session: str):
+                 client_secret: str, session: str, *, clock=None):
         self.http = http
         self.operator = binding.operator
+        self.clock = clock or (lambda: datetime.now(CST))
         self.auth = {"Authorization": f"Bearer {binding.token}"}
         self.agent = {
             "X-Agent-Channel": "wecom",
@@ -126,7 +127,7 @@ class Platform:
     def member(self, intent, member_id):
         params = {}
         if intent == "renewal":
-            params["year"] = datetime.now(CST).year
+            params["year"] = self.clock().astimezone(CST).year
         if intent == "learning":
             params["limit"] = 200
         return self._request(
@@ -135,5 +136,5 @@ class Platform:
 
     def today(self):
         return self._request(
-            PREFIX + "/today-actions", params={"as_of": datetime.now(CST).date().isoformat()}
+            PREFIX + "/today-actions", params={"as_of": self.clock().astimezone(CST).date().isoformat()}
         )
