@@ -196,7 +196,7 @@ def test_exports_http_auth_and_default_page_size():
         assert client.get(catalog_url).status_code == 401
         catalog = client.get(catalog_url, headers=headers).json()['data']
         assert len(catalog) > 30
-        assert next(field for field in catalog if field['key'] == 'phone')['available'] is False
+        assert next(field for field in catalog if field['key'] == 'phone')['sensitive'] is True
         response = client.get(url, params={'fields': 'name', 'class_org_unit_id': f['class_id']}, headers=headers)
         assert response.status_code == 200, response.text
         assert response.headers['cache-control'] == 'private, no-store'
@@ -216,7 +216,7 @@ def test_full_member_field_catalog_exports_typed_values_and_preserves_zero():
                 ('FEMALE', '2000-01-02', '=Synthetic Company', '合成职务',
                  '合成产品', 'PROTECTED_NOTE_FIXTURE', f['member_id']))
     catalog = member_export_fields(_admin_id())
-    fields = [field['key'] for field in catalog if field['available']]
+    fields = [field['key'] for field in catalog if field['available'] and not field.get('sensitive')]
     assert {'birthday', 'company_name', 'position', 'employee_count', 'volunteer_positions'} <= set(fields)
     with TestClient(app) as client:
         token = authenticate('admin', 'test-admin-password')['access_token']
@@ -282,3 +282,63 @@ def test_group_cycle_allows_resubmission_but_retries_identical_draft():
         results = list(pool.map(lambda _: create(f), range(2)))
     assert len({r['id'] for r in results}) == 1
     assert fetch_one('SELECT COUNT(*) AS n FROM study_meeting_sessions')['n'] == count + 1
+
+def test_staff_workbook_only_exports_chosen_values_after_confirmation():
+    from app.core.privacy import encrypt_text
+    f, _ = prepared()
+    with transaction() as c:
+        execute(c, "UPDATE members SET enterprise_financial_ciphertext=?, company_size=?, notes=? WHERE id=?",
+                (encrypt_text('{"annual_sales":"sample","profit_margin":0}'), '历史示例', '=sample', f['member_id']))
+    fields = ['phone', 'annual_sales', 'profit_margin', 'company_size', 'notes']
+    data = dict(fields=fields, class_org_unit_id=f['class_id'], purpose='内部模拟资料核对', second_confirmed=True)
+    url = '/api/v1/exports/members/staff-workbook'
+    with TestClient(app) as client:
+        headers = {'Authorization': 'Bearer ' + authenticate('admin', 'test-admin-password')['access_token']}
+        assert client.post(url, json=data).status_code == 401
+        for change in [dict(second_confirmed=False), dict(purpose='      '), dict(layout='group'),
+                       dict(fields=['phone_ciphertext', 'phone']), dict(fields=['phone', 'phone'])]:
+            assert client.post(url, json=data | change, headers=headers).status_code in (400, 422)
+        assert client.get('/api/v1/exports/members/workbook', params={'fields': 'phone',
+            'purpose': data['purpose'], 'second_confirmed': True}, headers=headers).status_code == 400
+        response = client.post(url, json=data, headers=headers)
+        assert response.status_code == 200
+        assert 'no-store' in response.headers['cache-control']
+        sheet = book(response.content).active
+        row = next(row for row in sheet.iter_rows(min_row=2) if row[0].value == f['phone'])
+        assert [cell.value for cell in row[1:]] == ['sample', 0, '历史示例', '=sample']
+        assert row[4].data_type == 's'
+        audit = fetch_one("SELECT purpose, after_json FROM audit_logs WHERE action='exports.members.staff' ORDER BY id DESC LIMIT 1")
+        assert audit['purpose'] == data['purpose'] and 'profit_margin' in audit['after_json']
+        assert f['phone'] not in str(audit) and '=sample' not in str(audit)
+    with patch('app.services.member_exports.user_context', return_value={
+            'permissions': ['members:read', 'exports:normal', 'members:detail_view'],
+            'authorization_sources': {'legacy_roles': ['class_counselor']}}):
+        assert not any(field.get('sensitive') for field in member_export_fields(_admin_id()))
+        with pytest.raises(PermissionError):
+            export_members_xlsx(_admin_id(), **data)
+
+
+def test_member_application_sort_before_pagination_and_export():
+    f, _ = prepared()
+    prefix = 'sort-' + f['suffix']
+    now = '2026-01-01T00:00:00+00:00'
+    with transaction() as c:
+        link = execute(c, "INSERT INTO member_enrollment_links(name, token_hash, status, created_by, created_at, updated_at) "
+                       "VALUES (?, ?, 'DISABLED', ?, ?, ?)", (prefix, prefix, _admin_id(), now, now)).lastrowid
+        ids = []
+        for index, joined in enumerate(['2026-02-02', '2026-03-01', '2026-01-01', None]):
+            ids.append(execute(c, "INSERT INTO members(member_code, name, org_unit_id, status, join_date, created_at, updated_at) "
+                               "VALUES (?, ?, 'org-changzhou', 'ACTIVE', ?, ?, ?)",
+                               (prefix + str(index), str(index), joined, now, now)).lastrowid)
+        for i, (idx, date, state) in enumerate([(1, '2026-02-01T15:59:00', 'ENROLLED'),
+                                                (2, now, 'ENROLLED'), (2, '2026-02-01T16:01:00', 'ENROLLED'),
+                                                (1, '2026-04-01T00:00:00', 'CANCELLED')]):
+            execute(c, "INSERT INTO member_enrollment_applications(application_no, link_id, phone_ciphertext, "
+                    "phone_hash, phone_last4, phone_masked, name, privacy_consent_at, application_status, "
+                    "converted_member_id, created_at, updated_at) VALUES (?, ?, 'x','x','0000','****','x',?,?,?,?,?)",
+                    (prefix + str(i), link, now, state, ids[idx], date, now))
+    from app.services.members import list_members_page
+    pages = [list_members_page(_admin_id(), keyword=prefix, page=p, page_size=2) for p in (1, 2)]
+    assert [row['name'] for page in pages for row in page['items']] == ['2', '0', '1', '3']
+    sheet = book(export_members_xlsx(_admin_id(), fields=['name'], keyword=prefix)).active
+    assert [row[0] for row in list(sheet.values)[1:]] == ['2', '0', '1', '3']

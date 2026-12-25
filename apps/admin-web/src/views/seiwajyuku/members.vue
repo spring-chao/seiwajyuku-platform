@@ -1735,7 +1735,7 @@ onMounted(async () => {
         <p>关怀试点 · 主数据</p>
         <h1>学员管理</h1>
         <span
-          >手机号加密保存；列表、普通查询和后续任务默认只显示脱敏号码。</span
+          >按入塾申请时间从新到旧排列，无申请记录时按入塾日期排列。列表手机号显示为脱敏号码。</span
         >
       </div>
       <div class="head-actions" v-if="canManage || canExport">

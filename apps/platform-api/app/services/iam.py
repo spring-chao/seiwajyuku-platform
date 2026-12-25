@@ -907,6 +907,30 @@ def _expand_scope_rows(scope_rows: list[dict]) -> set[str] | None:
     return allowed
 
 
+def staff_member_export_scope(context: dict) -> set[str] | None:
+    """Only scopes with staff read, profile and export rights. Never borrow volunteer scopes."""
+    sources = context.get("authorization_sources") or {}
+    if current_mobile_iam_principal():
+        return set()
+    grants = sources.get("explicit_employee_grants", [])
+    positions = sources.get("employment_positions", [])
+    direct = sources.get("legacy_roles", [])
+    scope = None
+    for permission in ("members:read", "members:detail_view", "exports:normal"):
+        if permission not in context.get("permissions", ()):
+            return set()
+        roles = _roles_with_permission(positions + [g["role_key"] for g in grants], permission)
+        rows = [g for g in grants if g["role_key"] in roles]
+        if roles.intersection(positions):
+            rows.extend(sources["legacy_employee_scopes"])
+        if "system_admin" in direct:
+            rows.extend(sources["legacy_direct_scopes"])
+        allowed = _expand_scope_rows(rows)
+        if allowed is not None:
+            scope = allowed if scope is None else scope & allowed
+    return scope
+
+
 def accessible_org_ids(user_id: int, permission: str | None = None) -> set[str] | None:
     """Resolve organization access, optionally bound to one permission.
 

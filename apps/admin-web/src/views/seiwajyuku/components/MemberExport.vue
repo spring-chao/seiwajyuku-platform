@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { http } from "@/utils/http";
 import type { MemberListParams } from "@/api/seiwajyuku";
 
@@ -20,13 +20,17 @@ interface ExportField {
   reason: string;
   personal: boolean;
   requires_purpose: boolean;
+  sensitive?: boolean;
 }
 const fields = ref<ExportField[]>([]);
 const available = computed(() => fields.value.filter(field => field.available && (layout.value === "member" || !field.personal)));
 const categories = computed(() => [...new Set(fields.value.map(field => field.category))]);
 const needsPurpose = computed(() => fields.value.some(field => selected.value.includes(field.key) && field.requires_purpose));
+const staffFields = computed(() => fields.value.filter(field => field.sensitive && selected.value.includes(field.key)));
+const minPurposeLength = computed(() => staffFields.value.length ? 6 : 4);
 const allSelected = computed(() => available.value.length > 0 && available.value.every(field => selected.value.includes(field.key)));
 function resetSelection() {
+  purpose.value = "";
   const defaults = layout.value === "group"
     ? ["management_org_name", "class_name", "group_name", "name"]
     : ["member_code", "name", "management_org_name", "class_name", "group_name", "status"];
@@ -55,21 +59,38 @@ async function open() {
 }
 async function download() {
   if (busy.value || loading.value || loadError.value || !selected.value.length) return;
-  if (needsPurpose.value && purpose.value.trim().length < 4) {
-    ElMessage.error("导出企业资料请填写用途（至少4个字符）");
+  if (needsPurpose.value && purpose.value.trim().length < minPurposeLength.value) {
+    ElMessage.error(`请填写导出用途（至少${minPurposeLength.value}个字符）`);
     return;
   }
   busy.value = true;
   try {
-    const blob = await http.request<Blob>("get", "/api/v1/exports/members/workbook", {
-      params: { ...props.filters, layout: layout.value, fields: selected.value.join(","),
-        ...(needsPurpose.value ? { purpose: purpose.value.trim() } : {}) },
-      responseType: "blob", timeout: 60000
-    });
+    const filters = { ...props.filters };
+    const columns = [...selected.value];
+    const reason = purpose.value.trim();
+    const staff = staffFields.value.length > 0;
+    if (staff) {
+      const labels = staffFields.value.map(field => field.label).join("、");
+      const confirmed = await ElMessageBox.confirm(
+        `将按当前筛选及专职授权范围导出${labels}。请确认用途为“${reason}”，文件仅供内部使用，本次操作将留存审计记录。`,
+        "确认导出专职导出资料",
+        { confirmButtonText: "确认下载", cancelButtonText: "返回检查", type: "warning" }
+      ).then(() => true, () => false);
+      if (!confirmed) return;
+    }
+    const options = { responseType: "blob" as const, timeout: 60000 };
+    const blob = staff
+      ? await http.request<Blob>("post", "/api/v1/exports/members/staff-workbook", {
+          ...options, data: { ...filters, fields: columns, purpose: reason, second_confirmed: true }
+        })
+      : await http.request<Blob>("get", "/api/v1/exports/members/workbook", {
+          ...options, params: { ...filters, layout: layout.value, fields: columns.join(","),
+            ...(needsPurpose.value ? { purpose: reason } : {}) }
+        });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = layout.value === "group" ? "学员列表-小组汇总.xlsx" : "学员列表.xlsx";
+    link.download = staff ? "学员列表-内部使用.xlsx" : layout.value === "group" ? "学员列表-小组汇总.xlsx" : "学员列表.xlsx";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     visible.value = false;
@@ -116,8 +137,8 @@ async function download() {
           </section>
         </el-checkbox-group>
       </div>
-      <el-form-item v-if="needsPurpose" label="企业资料导出用途（至少4个字符）">
-        <el-input v-model="purpose" maxlength="500" :disabled="busy" placeholder="请说明本次资料使用用途" />
+      <el-form-item v-if="needsPurpose" :label="`导出用途（至少${minPurposeLength}个字符）`">
+        <el-input v-model="purpose" maxlength="500" :disabled="busy" placeholder="请说明工作用途，请勿填写手机号或财务数据" />
       </el-form-item>
     </el-form>
     <template #footer>

@@ -1292,6 +1292,7 @@ def list_members_page(
     page: int = 1,
     page_size: int = 20,
     permission_scopes: tuple[str, ...] = (),
+    export_scope: set[str] | None = None,
 ) -> dict[str, Any]:
     """Server-side, IAM-scoped learner query with independent status filter."""
     if not 1 <= int(page):
@@ -1311,6 +1312,8 @@ def list_members_page(
         class_org_unit_id=class_org_unit_id,
         group_org_unit_id=group_org_unit_id,
     )
+    if export_scope is not None:
+        scope_ids &= export_scope
     for permission in permission_scopes:
         permission_ids = accessible_org_ids(user_id, permission)
         if permission_ids is not None:
@@ -1413,6 +1416,12 @@ def list_members_page(
     )
     active_count = int((active_total_row or {}).get("total") or 0)
     offset = (int(page) - 1) * int(page_size)
+    # Compare UTC application times with local admission dates at Beijing midnight.
+    join_midnight_utc = (
+        "strftime('%Y-%m-%dT%H:%M:%S', m.join_date, '-8 hours')"
+        if get_settings().database_url.startswith("sqlite")
+        else "DATE_SUB(CAST(m.join_date AS DATETIME), INTERVAL 8 HOUR)"
+    )
     select_sql = (
         "SELECT m.id, m.member_code, m.name, m.org_unit_id, o.name AS org_name, "
         "m.status, m.phone_masked, m.phone_last4, "
@@ -1420,9 +1429,13 @@ def list_members_page(
         f"{CURRENT_STUDY_GROUP_NAME_SQL} AS group_name, "
         f"{CURRENT_STUDY_CLASS_ID_SQL} AS class_org_unit_id, "
         f"{CURRENT_STUDY_GROUP_ID_SQL} AS group_org_unit_id "
-        "FROM members m JOIN org_units o ON o.id=m.org_unit_id WHERE "
+        "FROM members m JOIN org_units o ON o.id=m.org_unit_id "
+        "LEFT JOIN (SELECT converted_member_id, MAX(created_at) AS applied_at "
+        "FROM member_enrollment_applications WHERE application_status='ENROLLED' "
+        "AND converted_member_id IS NOT NULL GROUP BY converted_member_id) enrolled "
+        "ON enrolled.converted_member_id=m.id WHERE "
         + where
-        + " ORDER BY m.name, m.id LIMIT ? OFFSET ?"
+        + f" ORDER BY COALESCE(enrolled.applied_at, {join_midnight_utc}) DESC, m.id DESC LIMIT ? OFFSET ?"
     )
     page_rows = fetch_all(select_sql, (*params, int(page_size), offset))
 
