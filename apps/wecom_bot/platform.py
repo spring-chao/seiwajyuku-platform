@@ -1,4 +1,4 @@
-"""Only the existing authenticated REST surface is available to the worker."""
+"""Separate read-only Agent and opt-in sandbox operation clients."""
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,6 +20,10 @@ MEMBER_ROUTES = {
 
 class Notice(Exception):
     """Only static, operator-safe messages may be returned to the chat."""
+
+
+class Uncertain(Exception):
+    """An operation may have committed. Retain the original decision for a safe retry."""
 
 
 @dataclass(frozen=True)
@@ -86,6 +90,35 @@ class Platform:
     def verify(self):
         if self._request("/api/v1/me")["id"] != self.operator:
             raise Notice("账号与绑定不符，已停止查询，请联系管理员。")
+
+    def action(self, secret, stage, payload):
+        if not secret or stage not in ("prepare", "commit", "cancel"):
+            raise Notice("未启用业务办理。")
+        headers = {**self.auth, **self.agent, "X-Request-ID": uuid4().hex,
+                   "X-WeCom-Action-Secret": secret}
+        try:
+            response = self.http.post(f"/api/wecom/v1/actions/{stage}", headers=headers,
+                                      follow_redirects=False, json=payload)
+            if response.status_code == 409:
+                reason = response.json().get("detail")
+                raise Notice({
+                    "task": "没有唯一可记录的进行中任务。请先创建个人任务，或在指令末尾注明「任务#编号」。",
+                    "assignee": "未找到唯一的其他负责人，请核对姓名和服务范围。",
+                    "time": "时间已过，请指定未来的时间。",
+                    "decided": "此确认已经处理，请在平台核对结果。",
+                    "duplicate": "刚刚已办理相同事项，请核对平台记录。本次未重复保存。",
+                }.get(reason, "任务或人员信息已变化，请重新发起。"))
+            if response.status_code in (400, 401, 403, 404, 422):
+                raise Notice("办理未通过，请核对授权、任务状态和确认有效期。")
+            response.raise_for_status()
+            result = response.json()
+            if result["success"] is not True:
+                raise ValueError()
+            return result["data"]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            if stage != "prepare":
+                raise Uncertain() from exc
+            raise Notice("暂时无法生成预览，请稍后再试。") from None
 
     def find(self, name):
         return self._request(PREFIX + "/members/match", json={"name": name, "limit": 50})

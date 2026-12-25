@@ -1,11 +1,15 @@
-"""Short-lived conversation state contains IDs, never platform records or chat history."""
+"""Short-lived member selection and optional confirmation. No chat history."""
 from dataclasses import dataclass, field
 from datetime import datetime
 import re
 from time import monotonic
 from uuid import uuid4
+from typing import TYPE_CHECKING
 
 from .platform import CST
+
+if TYPE_CHECKING:
+    from .actions import Pending
 
 
 HELP = (
@@ -32,6 +36,7 @@ class Session:
     member: int | None = None
     choices: tuple[int, ...] = ()
     intent: str = "summary"
+    pending: "Pending | None" = field(default=None, repr=False)
 
 
 def clean(value):

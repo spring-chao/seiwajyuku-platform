@@ -1,6 +1,7 @@
 """One long-lived WeCom bot per process. No incoming HTTP listener or database."""
 import asyncio
 from collections import OrderedDict
+from datetime import datetime, timedelta
 import json
 import logging
 import os
@@ -11,11 +12,13 @@ from uuid import uuid4
 
 import httpx
 
-from .dialog import NAME, Session, answer
-from .platform import Notice, Platform, load_bindings
+from . import actions
+from .dialog import NAME, Session, answer, care, label
+from .platform import CST, Notice, Platform, Uncertain, load_bindings
+from .schedules import ScheduleBook, local_time, owner_key
 
 LOG = logging.getLogger("wecom.pilot")
-UNAVAILABLE = "查询暂时不可用，请稍后再试。未执行任何业务变更。"
+UNAVAILABLE = "服务暂时不可用。如已提交确认，请先在平台核对结果，勿重复发起。"
 
 
 def local_intent(model, text):
@@ -47,10 +50,13 @@ def local_intent(model, text):
 
 
 class Worker:
-    def __init__(self, bot_id, corp_id, bindings_path, client_id, secret, http, classifier=None):
+    def __init__(self, bot_id, corp_id, bindings_path, client_id, secret, http, classifier=None,
+                 *, action_secret="", book=None, push=False, clock=None):
         self.bot_id, self.corp_id, self.path = bot_id, corp_id, bindings_path
         self.client_id, self.secret, self.http = client_id, secret, http
         self.classifier = classifier
+        self.action_secret, self.book, self.push = action_secret, book, push
+        self.clock = clock or (lambda: datetime.now(CST))
         self.sessions = {}
         self.seen = OrderedDict()
         self.locks = [asyncio.Lock() for _ in range(32)]
@@ -68,10 +74,31 @@ class Worker:
             session = self.sessions[uid][1]
             api = Platform(self.http, binding, self.client_id, self.secret, session.sid)
             api.verify()
-            reply = answer(api, session, text, self.classifier)
-            if load_bindings(self.path, self.bot_id, self.corp_id).get(uid) != binding:
-                raise Notice("绑定已改变，请重新查询。")
+
+            def check_binding():
+                if load_bindings(self.path, self.bot_id, self.corp_id).get(uid) != binding:
+                    raise Notice("绑定已改变，请在平台核对办理结果。")
+
+            reply = None
+            if self.action_secret or self.book:
+                reply = actions.handle(
+                    api, session, text, now=self.clock(), secret=self.action_secret,
+                    book=self.book, owner=owner_key(self.corp_id, self.bot_id, uid, binding.operator),
+                    push=self.push, check_binding=check_binding,
+                )
+            if reply is None:
+                previous_member = session.member
+                reply = answer(api, session, text, self.classifier)
+                if session.pending and session.member != previous_member:
+                    session.pending = None
+                    reply += "\n查询对象已切换，之前的确认码已失效。"
+                if (self.action_secret or self.book) and text.strip() in ("帮助", "菜单"):
+                    reply += "\n" + actions.GUIDE
+            check_binding()
             return reply
+        except Uncertain:
+            self.sessions.pop(uid, None)
+            return "原操作取消结果未核实，请先查看平台。"
         except Notice as error:
             self.sessions.pop(uid, None)
             return str(error)
@@ -79,6 +106,36 @@ class Worker:
             self.sessions.pop(uid, None)
             LOG.warning("query failed (%s)", type(error).__name__)
             return UNAVAILABLE
+
+    def _notification(self, binding, row):
+        api = Platform(self.http, binding, self.client_id, self.secret, uuid4().hex)
+        api.verify()
+        if row["kind"] == "call":
+            return "回访提醒\n" + label(api.member("summary", row["member_id"]))
+        return ("每日运营简报\n" if row["kind"] == "daily" else "待办提醒\n") + care(api.today())
+
+    async def dispatch(self, send):
+        if not self.book or not self.push:
+            return
+        now = self.clock()
+        bindings = load_bindings(self.path, self.bot_id, self.corp_id)
+        owners = {owner_key(self.corp_id, self.bot_id, uid, b.operator): (uid, b)
+                  for uid, b in bindings.items()}
+        for row in self.book.due(now):
+            if row["owner"] not in owners or now - local_time(row["at"]) >= timedelta(hours=1):
+                self.book.claim(row, now, missed=True)
+                continue
+            uid, binding = owners[row["owner"]]
+            async with self.locks[hash(uid) % len(self.locks)]:
+                try:
+                    message = await asyncio.to_thread(self._notification, binding, row)
+                    if load_bindings(self.path, self.bot_id, self.corp_id).get(uid) != binding:
+                        continue
+                    if self.book.claim(row, self.clock()):
+                        await send(uid, {"msgtype": "markdown", "markdown": {"content": message}})
+                        self.book.delivered(row)
+                except Exception as error:
+                    LOG.warning("scheduled notification failed (%s)", type(error).__name__)
 
     async def handle(self, frame, send):
         body = frame.get("body")
@@ -146,6 +203,16 @@ async def main():
     except Exception:
         raise SystemExit("绑定文件不可用，请核对企业、机器人及人员绑定。") from None
     model = os.getenv("WECOM_LOCAL_MODEL")
+    action_secret = required("WECOM_ACTION_SECRET") if os.getenv("WECOM_ACTIONS_ENABLED") == "true" else ""
+    push = os.getenv("WECOM_PUSH_ENABLED") == "true"
+    book = None
+    if os.getenv("WECOM_SCHEDULE_FILE"):
+        schedule_path = Path(required("WECOM_SCHEDULE_FILE"))
+        if schedule_path.resolve() == path.resolve():
+            raise SystemExit("提醒文件不能与绑定文件相同")
+        book = ScheduleBook(schedule_path)
+    if push and not book:
+        raise SystemExit("主动推送需要配置提醒文件")
     client = WSClient(WSClientOptions(
         bot_id=bot_id, secret=required("WECOM_BOT_SECRET"), logger=SafeLogger(),
         max_reconnect_attempts=-1,
@@ -154,7 +221,9 @@ async def main():
         worker = Worker(
             bot_id, corp_id, path, required("AGENT_CLIENT_ID"), required("AGENT_CLIENT_SECRET"),
             http, (lambda text: local_intent(model, text)) if model else None,
+            action_secret=action_secret, book=book, push=push,
         )
+        ready = asyncio.Event()
 
         @client.on("message.text")
         async def on_text(frame):
@@ -167,10 +236,23 @@ async def main():
         @client.on("authenticated")
         def on_ready(*args):
             LOG.info("WeCom connected")
+            ready.set()
+
+        @client.on("disconnected")
+        def on_disconnect(*args):
+            ready.clear()
 
         try:
             await client.connect()
-            await asyncio.Event().wait()
+            if not push:
+                await asyncio.Event().wait()
+            while push:
+                await ready.wait()
+                try:
+                    await worker.dispatch(client.send_message)
+                except Exception as error:
+                    LOG.warning("scheduler unavailable (%s)", type(error).__name__)
+                await asyncio.sleep(30)
         finally:
             client.disconnect()
 

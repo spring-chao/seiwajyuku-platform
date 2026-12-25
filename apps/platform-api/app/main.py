@@ -240,6 +240,10 @@ async def mcp_transport_security_guard(request: Request, call_next):
 app.include_router(system_router)
 app.include_router(auth_router)
 app.include_router(agent_router)
+if settings.app_env in {"dev", "test", "staging"}:
+    from app.api.wecom_actions import router as wecom_actions_router
+
+    app.include_router(wecom_actions_router)
 app.include_router(iam_router)
 app.include_router(identity_admin_router)
 app.include_router(volunteer_management_router)
