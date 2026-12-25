@@ -1,19 +1,73 @@
 """Run from apps: python -m unittest wecom_bot.test_sdk. No external network."""
 import asyncio
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 import httpx
-from aibot import WsConnectionManager
+from aibot import WSClient, WSClientOptions, WsConnectionManager
 
-from .worker import main
+from .platform import CST
+from .schedules import ScheduleBook
+from .worker import SafeLogger, Worker, main
 
 
 class WeComSmokeTest(IsolatedAsyncioTestCase):
+    async def test_private_briefing_across_new_year(self):
+        now = datetime(2026, 12, 31, 23, 59, tzinfo=CST)
+        out = []
+
+        async def send(ws, req, body, cmd):
+            out.append((cmd, body))
+            return {"errcode": 0}
+
+        def platform(req):
+            self.assertEqual(req.url.host, "offline.invalid")
+            if req.url.path.endswith("/me"):
+                return httpx.Response(200, json={"success": True, "data": {"id": 2}})
+            self.assertTrue(req.url.path.endswith("/today-actions"))
+            return httpx.Response(200, json={
+                "success": True, "meta": {"read_only": True},
+                "data": {"people": [], "as_of": req.url.params["as_of"],
+                         "source_coverage": {k: {"available": True}
+                                             for k in ("renewal", "birthday", "followup")}},
+            })
+
+        with (TemporaryDirectory() as tmp, patch.object(WsConnectionManager, "send_reply", send),
+              httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(platform)) as http):
+            bindings = Path(tmp) / "mock.json"
+            bindings.write_text(json.dumps({
+                "bot_id": "mock", "corp_id": "company",
+                "bindings": [{"userid": "person", "operator_id": 2, "access_token": "mock"}],
+            }))
+            client = WSClient(WSClientOptions(bot_id="mock", secret="mock", logger=SafeLogger()))
+            worker = Worker("mock", "company", bindings, "mock", "mock", http,
+                            book=ScheduleBook(Path(tmp) / "jobs.json"), push=True, clock=lambda: now)
+
+            async def say(text, mid):
+                await worker.handle({
+                    "headers": {"req_id": mid},
+                    "body": {"aibotid": "mock", "from": {"userid": "person"}, "msgtype": "text",
+                             "chattype": "single", "msgid": mid, "text": {"content": text}},
+                }, client.reply_stream)
+                return out[-1][1]["stream"]["content"]
+
+            preview = await say("每天早上八点给我发运营简报", "a")
+            self.assertIn("已登记", await say(re.search("确认 [0-9]+", preview)[0], "b"))
+            for day in ("2027-01-01", "2027-01-02"):
+                now = now.replace(hour=8, minute=0) + timedelta(days=1)
+                await worker.dispatch(client.send_message)
+                await worker.dispatch(client.send_message)
+                cmd, body = out[-1]
+                self.assertEqual((cmd, body["chatid"], body["msgtype"]), ("aibot_send_msg", "person", "markdown"))
+                self.assertIn(day, body["markdown"]["content"])
+            self.assertEqual(len(out), 6)
+
     async def test_event_to_stream(self):
         out = []
         done = asyncio.Event()

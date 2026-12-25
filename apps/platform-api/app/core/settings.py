@@ -44,6 +44,8 @@ class Settings:
     class_roster_org_import_enabled: bool = False
     member_service_signal_feedback_enabled: bool = False
     agent_api_enabled: bool = False
+    wecom_action_secret: str = field(default="", repr=False)
+    wecom_allowed_actions: tuple[str, ...] = ()
     # V1.2 unified mini-program capabilities remain explicitly closed by
     # default.  Each capability is opened independently after local/staging
     # validation and a bounded release approval.
@@ -223,6 +225,11 @@ def get_settings() -> Settings:
             "MEMBER_SERVICE_SIGNAL_FEEDBACK_ENABLED"
         ),
         agent_api_enabled=_bool("AGENT_API_ENABLED"),
+        wecom_action_secret=os.getenv("WECOM_ACTION_SECRET", "").strip(),
+        wecom_allowed_actions=tuple(
+            action.strip() for action in os.getenv("WECOM_ALLOWED_ACTIONS", "").split(",")
+            if action.strip()
+        ),
         wechat_local_test_mode=_bool("WECHAT_LOCAL_TEST_MODE"),
         wechat_member_binding_enabled=_bool("WECHAT_MEMBER_BINDING_ENABLED"),
         wechat_staff_mobile_operations_enabled=_bool(
