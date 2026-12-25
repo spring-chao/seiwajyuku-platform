@@ -17,12 +17,12 @@ const catalog = [
   { key: 'company_address', label: '公司地址', category: '企业资料', available: true, personal: true, requires_purpose: true },
   { key: 'phone', label: '完整手机号', category: '受保护字段', available: false, personal: true, reason: '请使用敏感导出' }
 ];
-function harness(request) {
+function harness(request, confirm = async () => true) {
   const calls = [], errors = [];
   const context = vm.createContext({ computed, ref, watch, Blob, defineProps: () => ({
     filters: { class_org_unit_id: "class-a", status: "ACTIVE", keyword: "合成" }, total: 125
   }), http: { request: async (...args) => { calls.push(args); return request ? request(...args) : args[1].endsWith('/fields') ? { data: catalog } : new Blob(); } },
-  ElMessage: { error: value => errors.push(value) }, URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} },
+  ElMessageBox: { confirm }, ElMessage: { error: value => errors.push(value) }, URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} },
   document: { createElement: () => ({ click() {} }) }, setTimeout: () => {} });
   vm.runInContext(compiled + "\nglobalThis.result = { layout, selected, visible, busy, available, fields, loading, loadError, purpose, needsPurpose, allSelected, toggleAll, open, download };", context);
   return { ui: context.result, calls, errors };
@@ -97,4 +97,35 @@ test("catalog failure prevents downloads and retry reloads available fields", as
   failed = false; await ui.open();
   assert.equal(ui.loadError.value, '');
   assert.ok(ui.selected.value.length > 0);
+});
+
+test("staff download requires purpose and confirmation, sends only a POST body and resets on reopen", async () => {
+  let consent = false;
+  const staff = { ...catalog.at(-1), available: true, sensitive: true, requires_purpose: true };
+  const { ui, calls } = harness((method, path) => path.endsWith("/fields")
+    ? { data: [...catalog.slice(0, -1), staff] } : new Blob(), async message => {
+    assert.match(message, /完整手机号/);
+    if (!consent) throw new Error("cancel");
+  });
+  await ui.open();
+  assert.ok(!ui.selected.value.includes("phone"));
+  ui.selected.value = ["name", "phone"];
+  ui.purpose.value = "不足六字";
+  await ui.download();
+  assert.equal(calls.length, 1);
+  ui.purpose.value = "合成学员资料核对";
+  await ui.download();
+  assert.equal(calls.length, 1);
+  assert.ok(!ui.busy.value && ui.visible.value);
+  consent = true;
+  await ui.download();
+  assert.equal(calls[1][0], "post");
+  assert.equal(calls[1][1], "/api/v1/exports/members/staff-workbook");
+  assert.equal(calls[1][2].params, undefined);
+  assert.equal(calls[1][2].data.second_confirmed, true);
+  assert.equal(calls[1][2].data.class_org_unit_id, "class-a");
+  assert.equal(calls[1][2].data.fields.join(","), "name,phone");
+  await ui.open();
+  assert.equal(ui.purpose.value, "");
+  assert.ok(!ui.selected.value.includes("phone"));
 });

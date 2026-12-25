@@ -726,6 +726,34 @@ def export_member_workbook(fields: str = Query(min_length=1, max_length=2048),
                     headers={'Content-Disposition': 'attachment; filename="members.xlsx"', 'Cache-Control': 'private, no-store'})
 
 
+class StaffMemberWorkbook(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    fields: list[str] = Field(min_length=1, max_length=50)
+    purpose: str = Field(min_length=6, max_length=500)
+    second_confirmed: Literal[True]
+    shuku_org_unit_id: str | None = None
+    management_org_unit_id: str | None = None
+    class_org_unit_id: str | None = None
+    group_org_unit_id: str | None = None
+    status: Literal['ACTIVE', 'SUSPENDED', 'INACTIVE', 'ALL'] = 'ACTIVE'
+    keyword: str | None = Field(default=None, max_length=100)
+
+
+@router.post('/exports/members/staff-workbook')
+def export_staff_member_workbook(payload: StaffMemberWorkbook,
+                                 user: dict = Depends(require_permission('exports:normal'))) -> Response:
+    from app.services.member_exports import STAFF_FIELDS, export_members_xlsx
+    if not STAFF_FIELDS.keys() & set(payload.fields):
+        raise HTTPException(400, '请选择专职资料字段')
+    try:
+        content = export_members_xlsx(user['id'], **payload.model_dump())
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(403 if isinstance(exc, PermissionError) else 400, str(exc)) from exc
+    return Response(content, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={'Content-Disposition': 'attachment; filename="members-staff.xlsx"',
+                             'Cache-Control': 'private, no-store'})
+
+
 @router.post("/exports")
 def create_export(
     payload: SensitiveExportPayload,

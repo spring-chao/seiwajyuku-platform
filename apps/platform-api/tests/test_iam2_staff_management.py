@@ -613,6 +613,15 @@ class IAM2StaffManagementTests(unittest.TestCase):
         )
         self.assertEqual(login.status_code, 200, login.text)
         headers = {"Authorization": f"Bearer {login.json()['data']['access_token']}"}
+        from io import BytesIO
+        from openpyxl import load_workbook
+        export = self.client.post("/api/v1/exports/members/staff-workbook", headers=headers, json={
+            "fields": ["name", "phone", "notes"], "second_confirmed": True,
+            "purpose": "专职导出范围核对", "keyword": "IAM2范围",
+        })
+        self.assertEqual(export.status_code, 200)
+        exported = list(load_workbook(BytesIO(export.content)).active.values)
+        self.assertEqual([row[0] for row in exported[1:]], ["IAM2范围内学员"])
         # This request exercises the actual FastAPI permission context rather
         # than only the service helper: a member-management grant for A must
         # not borrow the learning grant's B scope.
