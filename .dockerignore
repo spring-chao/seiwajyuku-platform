@@ -36,3 +36,4 @@ tests
 !apps/platform-api/app/data/
 apps/platform-api/app/data/**
 !apps/platform-api/app/data/learning_resources.json
+!apps/platform-api/app/data/service_knowledge.json
