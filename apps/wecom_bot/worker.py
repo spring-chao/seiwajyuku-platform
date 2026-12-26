@@ -13,6 +13,7 @@ from uuid import uuid4
 import httpx
 
 from . import actions
+from .knowledge import lookup
 from .dialog import NAME, Session, answer, care, label
 from .platform import CST, Notice, Platform, Uncertain, load_bindings
 from .schedules import ScheduleBook, local_time, owner_key
@@ -73,14 +74,14 @@ class Worker:
                 self.sessions[uid] = (binding.operator, Session())
             session = self.sessions[uid][1]
             api = Platform(self.http, binding, self.client_id, self.secret, session.sid, clock=self.clock)
-            api.verify()
+            can_manage = api.verify()
 
             def check_binding():
                 if load_bindings(self.path, self.bot_id, self.corp_id).get(uid) != binding:
                     raise Notice("绑定已改变，请在平台核对办理结果。")
 
-            reply = None
-            if self.action_secret or self.book:
+            reply = lookup(text, can_manage)
+            if reply is None and (self.action_secret or self.book):
                 reply = actions.handle(
                     api, session, text, now=self.clock(), secret=self.action_secret,
                     book=self.book, owner=owner_key(self.corp_id, self.bot_id, uid, binding.operator),

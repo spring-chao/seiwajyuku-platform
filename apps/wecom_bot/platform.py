@@ -89,8 +89,11 @@ class Platform:
         return result["data"]
 
     def verify(self):
-        if self._request("/api/v1/me")["id"] != self.operator:
+        user = self._request("/api/v1/me")
+        if user["id"] != self.operator:
             raise Notice("账号与绑定不符，已停止查询，请联系管理员。")
+        permissions = user.get("permissions")
+        return isinstance(permissions, list) and "followups:manage" in permissions
 
     def action(self, secret, stage, payload):
         if not secret or stage not in ("prepare", "commit", "cancel"):
