@@ -27,6 +27,7 @@
             <block wx:if="{{item.text}}">
               <view class="source">小塾 · {{item.source}}</view>
               <text class="answer">{{item.text}}</text>
+              <button wx:if="{{item.feedback}}" class="action" bindtap="feedback">向运营人员反馈问题 ›</button>
               <button wx:if="{{item.action}}" class="action" data-id="{{item.id}}" bindtap="open">
                 <text>{{item.action}}</text><text aria-hidden="true">›</text>
               </button>

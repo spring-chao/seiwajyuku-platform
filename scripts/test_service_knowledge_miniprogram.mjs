@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { catalog, generate, output } from "./build_service_knowledge.mjs";
+import { apiSeed, catalog, generate, output } from "./build_service_knowledge.mjs";
 import assistant from "../apps/wechat-miniprogram/utils/member-assistant.js";
 
 test("published guide is current, explicit and free of operator entries", () => {
   const bundle = readFileSync(output, "utf8").replaceAll("\r\n", "\n");
   assert.equal(bundle, generate(catalog));
+  assert.deepEqual(JSON.parse(readFileSync(apiSeed, "utf8")), catalog);
   for (const item of catalog.entries.filter(r => r.audience === "operator")) {
     for (const field of [item.question, item.answer, ...item.aliases]) assert.ok(!bundle.includes(field));
     assert.throws(() => generate({ version: 1, entries: [{ ...item, audience: "public" }] }));

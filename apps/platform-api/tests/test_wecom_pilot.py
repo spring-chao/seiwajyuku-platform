@@ -197,6 +197,42 @@ def test_local_classifier_is_not_a_tool_executor(monkeypatch):
 
 
 class ServiceKnowledgeTest(TestCase):
+    def test_managed_guide_and_voluntary_feedback(self):
+        permissions = ["followups:manage"]
+        sent = []
+
+        def platform(req):
+            if req.url.path == "/api/v1/me":
+                data = {"id": 2, "permissions": permissions}
+            elif req.url.path == "/api/v1/knowledge/operator":
+                assert req.method == "GET" and not req.url.query
+                data = {"version": 1, "entries": [
+                    dict(category="运营办理", question="回访须知", aliases=[], answer="内部测试",
+                         source="测试", audience="operator"),
+                    dict(category="入塾申请", question="如何申请", aliases=[], answer="新版测试",
+                         source="测试", audience="public")]}
+            else:
+                assert req.url.path == "/api/v1/knowledge/feedback/operator"
+                sent.append(json.loads(req.content))
+                data = None
+            return httpx.Response(200, json={"success": True, "data": data})
+
+        with (TemporaryDirectory() as tmp,
+              httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(platform)) as http):
+            path = Path(tmp) / "mock.json"
+            path.write_text(json.dumps({"bot_id": "test", "corp_id": "test", "bindings": [
+                {"userid": "me", "operator_id": 2, "access_token": "mock"}]}))
+            worker = Worker("test", "test", path, "mock", "mock", http, managed_knowledge=True)
+            self.assertIn("新版测试", worker.query("me", "如何申请"))
+            self.assertIn("内部测试", worker.query("me", "回访须知"))
+            self.assertIn("反馈问题", worker.query("me", "知识库 未解答"))
+            self.assertFalse(sent)
+            worker.query("me", "反馈问题 如何找到课程笔记")
+            permissions.clear()
+            self.assertNotIn("内部测试", worker.query("me", "回访须知"))
+            worker.query("me", "反馈问题 如何找到学习计划")
+            self.assertEqual(sent, [{"question": "如何找到课程笔记"}])
+
     def test_guide_checks_live_permission_and_never_starts_actions(self):
         from wecom_bot.knowledge import _catalog
         user = {"id": 2, "permissions": ["followups:manage"]}

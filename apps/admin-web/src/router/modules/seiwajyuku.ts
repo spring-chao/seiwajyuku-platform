@@ -207,6 +207,16 @@ export default [
     },
     children: [
       {
+        path: "/operations/knowledge",
+        name: "KnowledgeCenter",
+        component: () => import("@/views/seiwajyuku/knowledge.vue"),
+        meta: {
+          title: "知识库管理中心",
+          icon: "ep/reading",
+          auths: ["knowledge:edit"]
+        }
+      },
+      {
         path: "/operations/credit-readiness",
         name: "CreditReadiness",
         component: () => import("@/views/seiwajyuku/credit-readiness.vue"),

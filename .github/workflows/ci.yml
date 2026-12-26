@@ -211,6 +211,7 @@ jobs:
           apps/platform-api/tests/test_attendance_deletion.py
           apps/platform-api/tests/test_mobile_record_idempotency.py
           apps/platform-api/tests/test_wecom_actions.py
+          apps/platform-api/tests/test_knowledge.py
           apps/platform-api/tests/test_credit_settlement_batch_mysql.py
           apps/platform-api/tests/test_credit_lifecycle_acceptance.py
           apps/platform-api/tests/test_credit_launch_http_acceptance.py
@@ -235,6 +236,20 @@ jobs:
         env:
           CREDIT_MIGRATION_ISOLATED_MYSQL: "1"
           CREDIT_MIGRATION_ISOLATED_ROOT_PASSWORD: ci-b21-root
+      - name: Verify 0079 guarded rollback and reapply in isolated MySQL
+        run: |
+          container="${{ job.services.mysql.id }}"
+          run_sql() { docker exec -i "$container" sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" seiwajyuku_b21_test "$@"' sh "$@"; }
+          count="$(run_sql -N -e "SELECT COUNT(*) FROM knowledge_entries WHERE entry_id <> '_lock'")"
+          test "$count" -ge 2
+          if run_sql < migrations/rollback/mysql/0079_service_knowledge.down.sql; then exit 1; fi
+          test "$(run_sql -N -e "SELECT COUNT(*) FROM knowledge_entries WHERE entry_id <> '_lock'")" = "$count"
+          run_sql -e "DELETE FROM knowledge_feedback; DELETE FROM knowledge_entries WHERE entry_id <> '_lock'"
+          run_sql < migrations/rollback/mysql/0079_service_knowledge.down.sql
+          run_sql < migrations/mysql/0079_service_knowledge.sql
+          run_sql < migrations/mysql/0079_service_knowledge.sql
+          test "$(run_sql -N -e 'SELECT COUNT(*) FROM knowledge_entries')" = 1
+          run_sql -e "INSERT INTO schema_migrations(version,applied_at) VALUES ('0079_service_knowledge.sql',UTC_TIMESTAMP())"
       - name: Verify 0078 refuses populated rollback and restores empty schema
         run: |
           container="${{ job.services.mysql.id }}"

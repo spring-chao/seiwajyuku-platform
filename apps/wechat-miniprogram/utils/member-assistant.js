@@ -2,12 +2,24 @@
 const { creditSummaryDisplay, integerPoints } = require("./credit-display");
 const { historyPath, readHistory } = require("./participation-history");
 const { checkinTarget, displayEvent } = require("./checkin");
-const entries = require("./service-knowledge");
-const categories = [...new Set(entries.map(row => row.category))];
+const bundled = require("./service-knowledge");
+const categories = [...new Set(bundled.map(row => row.category))];
+
+function publicGuide(data) {
+  if (!data || data.version !== 1 || !Array.isArray(data.entries)) return;
+  const rows = data.entries;
+  if (rows.length > 300 || !bundled.every(b => rows.some(r => r.id === b.id))) return;
+  if (rows.every(r => r.audience === "public" && categories.includes(r.category)
+      && (bundled.some(b => b.id === r.id) || /^faq[a-f0-9]{32}$/.test(r.id))
+      && [r.question, r.answer, r.source].every(s => typeof s === "string" && s)
+      && Array.isArray(r.aliases) && Array.isArray(r.follow)
+      && [...r.aliases, ...r.follow].every(s => typeof s === "string")
+      && (!r.link || Object.prototype.hasOwnProperty.call(links, r.link)))) return rows;
+}
 const normalize = text => text.replace(/[\s，。？！?!：:,.]/g, "")
   .replace(/^(?:小塾)?(?:请问一下|请问|我想问一下|请教一下|我想知道)?/, "");
 
-function searchGuide(question) {
+function searchGuide(question, entries = bundled) {
   const query = normalize(question);
   const explicit = /^(知识库|服务指南)/.test(query);
   const term = normalize(query.replace(/^(知识库|服务指南)/, ""));
@@ -52,10 +64,10 @@ function reply(text, link = "", follow = [], source = "服务指南") {
 const bind = () => reply("先绑定学长身份，就能查看自己的资料和学习记录。请只在绑定页面填写姓名和登记手机号。", "bind", ["怎么绑定身份？"]);
 const general = () => reply("我还不能准确回答这个问题。可以换个说法，或向班级负责人、现场工作人员核实。", "", ["现场怎么签到？", "我的学分", "学习资料在哪里？"]);
 
-function intentOf(question, last = "") {
+function intentOf(question, last = "", entries = bundled) {
   const q = question.replace(/[\s。？！?，,！]/g, "");
   if (sensitive.test(question)) return "sensitive";
-  const match = searchGuide(question);
+  const match = searchGuide(question, entries);
   if (match) return typeof match === "string" ? match : "directory";
   if (/代签|帮我签到|帮他签到|替.*签到|帮.*(改|补|删|提交|报名)|导出|名单|统计全|全班|全组|排名|他人|其他学长|别人|同学的|[他她]的|谁的|学长.*(学分|班级|记录|手机|资料)|通讯录|联系方式|关怀备注|后台权限|续费情况/.test(q)) return "private";
   if (/的(学分|班级|小组|学习记录|参加记录)/.test(q)
@@ -93,7 +105,7 @@ function intentOf(question, last = "") {
   return "unknown";
 }
 
-function guide(intent, signedIn) {
+function guide(intent, signedIn, entries) {
   const item = entries.find(row => row.id === intent);
   if (item) {
     let link = item.link;
@@ -111,9 +123,9 @@ function guide(intent, signedIn) {
   }
 }
 
-async function resolveAnswer(intent, question, get, signedIn) {
-  if (intent === "directory") return searchGuide(question);
-  const faq = guide(intent, signedIn);
+async function resolveAnswer(intent, question, get, signedIn, entries = bundled) {
+  if (intent === "directory") return searchGuide(question, entries);
+  const faq = guide(intent, signedIn, entries);
   if (faq) return faq;
   if (intent === "events") {
     const data = await get("/api/v1/wechat/checkin/open-events", false);
@@ -181,4 +193,4 @@ async function resolveAnswer(intent, question, get, signedIn) {
   }
 }
 
-module.exports = { topics, links, safe, intentOf, resolveAnswer, reply, bind };
+module.exports = { topics, links, safe, intentOf, resolveAnswer, reply, bind, publicGuide };

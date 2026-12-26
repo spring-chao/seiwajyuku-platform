@@ -95,6 +95,19 @@ class Platform:
         permissions = user.get("permissions")
         return isinstance(permissions, list) and "followups:manage" in permissions
 
+    def knowledge(self):
+        data = self._request("/api/v1/knowledge/operator")
+        if data.get("version") != 1 or not isinstance(data.get("entries"), list):
+            raise Notice("知识库版本不兼容，请稍后重试。")
+        return data
+
+    def feedback(self, question):
+        response = self.http.post("/api/v1/knowledge/feedback/operator", headers=self.auth,
+                                  json={"question": question}, follow_redirects=False)
+        if response.status_code != 200 or response.json().get("success") is not True:
+            raise Notice("反馈未核实，请检查权限并去除个人信息。")
+        return "已向运营人员反馈通用问题。"
+
     def action(self, secret, stage, payload):
         if not secret or stage not in ("prepare", "commit", "cancel"):
             raise Notice("未启用业务办理。")

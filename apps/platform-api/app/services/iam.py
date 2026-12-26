@@ -19,6 +19,8 @@ from app.services.audit import write_audit
 
 
 PERMISSIONS = {
+    "knowledge:edit": ("维护通用服务知识草稿", "INTERNAL"),
+    "knowledge:review": ("审核发布全平台服务知识", "SENSITIVE"),
     "iam:manage": ("账户、角色与范围管理", "SENSITIVE"),
     "staff:manage": ("管理普通专职人员", "SENSITIVE"),
     "org:read": ("查看组织", "INTERNAL"),
@@ -89,6 +91,7 @@ ROLE_PERMISSIONS = {
     },
     "data_security_admin": {"org:read", "members:read", "exports:sensitive", "audit:read"},
     "operations_admin": {
+        "knowledge:edit",
         "staff:manage",
         "study_meetings:courses_edit",
         "study_meetings:attendees_edit",

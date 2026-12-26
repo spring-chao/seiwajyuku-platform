@@ -52,7 +52,8 @@ def local_intent(model, text):
 
 class Worker:
     def __init__(self, bot_id, corp_id, bindings_path, client_id, secret, http, classifier=None,
-                 *, action_secret="", book=None, push=False, clock=None):
+                 *, action_secret="", book=None, push=False, clock=None, managed_knowledge=False):
+        self.managed_knowledge = managed_knowledge
         self.bot_id, self.corp_id, self.path = bot_id, corp_id, bindings_path
         self.client_id, self.secret, self.http = client_id, secret, http
         self.classifier = classifier
@@ -80,7 +81,27 @@ class Worker:
                 if load_bindings(self.path, self.bot_id, self.corp_id).get(uid) != binding:
                     raise Notice("绑定已改变，请在平台核对办理结果。")
 
-            reply = lookup(text, can_manage)
+            reply = None
+            if text.strip().startswith("反馈问题"):
+                question = text.strip()[4:].strip(" ：:")
+                if not self.managed_knowledge or not can_manage:
+                    reply = "当前未开通问题反馈。"
+                elif not 4 <= len(question) <= 100 or re.search(r"(?:\d[\s-]*){7}|@|密码|验证码|密钥|令牌|备注", question):
+                    reply = "请在「反馈问题」后另写通用问题，勿包含姓名、电话等个人资料。"
+                else:
+                    check_binding()
+                    reply = api.feedback(question)
+            if reply is None:
+                catalog = None
+                if self.managed_knowledge and not re.fullmatch(r"确认\s*\d{6}|取消", text.strip()):
+                    try:
+                        catalog = api.knowledge()
+                    except httpx.HTTPError:
+                        # Keep unrelated work available. Never fall back to internal content.
+                        can_manage = False
+                reply = lookup(text, can_manage, catalog)
+                if self.managed_knowledge and can_manage and reply and "没有这项内容" in reply:
+                    reply += "\n可发送「反馈问题」加通用问题，请勿包含个人信息。"
             if reply is None and (self.action_secret or self.book):
                 reply = actions.handle(
                     api, session, text, now=self.clock(), secret=self.action_secret,
@@ -223,6 +244,7 @@ async def main():
             bot_id, corp_id, path, required("AGENT_CLIENT_ID"), required("AGENT_CLIENT_SECRET"),
             http, (lambda text: local_intent(model, text)) if model else None,
             action_secret=action_secret, book=book, push=push,
+            managed_knowledge=os.getenv("WECOM_KNOWLEDGE_ENABLED") == "true",
         )
         ready = asyncio.Event()
 

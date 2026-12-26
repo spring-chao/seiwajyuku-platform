@@ -1,6 +1,6 @@
 const { request } = require("../../utils/request");
 const { beginPrivateRequest, sessionToken, showPrivatePage, hidePrivatePage } = require("../../utils/page-session");
-const { topics, links, safe, intentOf, resolveAnswer, reply } = require("../../utils/member-assistant");
+const { topics, links, safe, intentOf, resolveAnswer, reply, publicGuide } = require("../../utils/member-assistant");
 
 const empty = () => ({
   draft: "", messages: [], busy: false, anchor: "", follow: [], selected: 0,
@@ -9,6 +9,38 @@ const empty = () => ({
 
 Page({
   data: { ...empty(), topics },
+
+  onLoad() {
+    if (getApp().globalData.environment === "PRODUCTION") return;
+    request("/api/v1/knowledge/public", { timeout: 5000 }).then(res => {
+      if (res.success === true) this._guide = publicGuide(res.data);
+    }).catch(() => { /* The bundled public guide remains available offline. */ });
+  },
+
+  feedback() {
+    if (!this._token || this._sending || !this._privateVisible) return;
+    const current = beginPrivateRequest(this, "feedback");
+    if (this._token !== sessionToken()) return this.reset();
+    wx.showModal({
+      title: "向运营人员反馈问题", editable: true, confirmText: "提交",
+      placeholderText: "另写通用问题，请勿包含姓名、联系方式等个人资料",
+      success: async res => {
+        if (!current() || !res.confirm || this._sending) return;
+        const question = (res.content || "").trim();
+        if (question.length < 4 || question.length > 100 || intentOf(question) === "sensitive") {
+          return wx.showToast({ title: "请填写 4 到 100 字的通用问题，不含敏感信息", icon: "none" });
+        }
+        this._sending = true;
+        try {
+          const receipt = await request("/api/v1/knowledge/feedback/member", { method: "POST", auth: true, data: { question } });
+          if (!receipt || receipt.success !== true) throw new Error("unconfirmed");
+          if (current()) wx.showToast({ title: "已反馈，谢谢", icon: "none" });
+        } catch (err) {
+          if (current()) wx.showToast({ title: err.statusCode === 422 ? "请去除个人信息或特殊格式" : "反馈未提交，请核对登录或稍后重试", icon: "none" });
+        } finally { this._sending = false; }
+      }
+    });
+  },
 
   onShow() {
     showPrivatePage(this);
@@ -54,7 +86,8 @@ Page({
     const question = String(input || "").trim().slice(0, 120);
     if (!question) return;
     const current = beginPrivateRequest(this, "question");
-    const intent = intentOf(question, this._lastIntent);
+    const guide = this._guide;
+    const intent = intentOf(question, this._lastIntent, guide);
     const id = this._serial = (this._serial || 0) + 1;
     const messages = this.data.messages.slice(-14);
     messages.push({ id, question: intent === "sensitive" ? "已隐藏含敏感信息的问题" : safe(question) });
@@ -67,7 +100,8 @@ Page({
     };
     let result;
     try {
-      result = await resolveAnswer(intent, question, get, Boolean(this._token));
+      result = await resolveAnswer(intent, question, get, Boolean(this._token), guide);
+      if (guide && this._token && (intent === "unknown" || result.text.startsWith("暂未找到相关指南"))) result.feedback = true;
       if (!current()) return;
       this._lastIntent = intent;
     } catch (error) {
