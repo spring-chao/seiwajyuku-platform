@@ -26,6 +26,7 @@ from app.db import execute, fetch_all, fetch_one, transaction
 from app.services.audit import write_audit
 
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
+member_router = APIRouter(prefix=router.prefix, tags=["knowledge"])
 editor = require_permission("knowledge:edit")
 LIMIT = 4 * 1024 * 1024
 READER = Path(__file__).parents[1] / "services" / "knowledge_reader.py"
@@ -281,7 +282,7 @@ PUBLISHED = (" FROM knowledge_files f LEFT JOIN org_units o ON o.id=f.class_org_
              "(o.unit_type='CLASS' AND o.is_active=1))")
 
 
-@router.get("/materials")
+@member_router.get("/materials")
 def materials(response: Response, member_id=Depends(member)):
     rows = fetch_all("SELECT f.file_id,o.name AS class_name,f.study_year,f.study_month,f.meeting,f.material,"
                      "f.filename,f.byte_size" + PUBLISHED + " ORDER BY f.study_year,f.study_month,o.name,f.created_at DESC")
@@ -290,7 +291,7 @@ def materials(response: Response, member_id=Depends(member)):
     return envelope(response, rows)
 
 
-@router.get("/materials/{file_id}")
+@member_router.get("/materials/{file_id}")
 def download(file_id: str, response: Response, member_id=Depends(member)):
     with transaction() as c:
         row = execute(c, "SELECT f.original" + PUBLISHED + " AND f.file_id=?", (file_id,)).fetchone()

@@ -12,12 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.auth import bearer, current_user, require_permission
 from app.api.wechat import _session_token
+from app.core.settings import get_settings
 from app.db import execute, fetch_all, transaction
 from app.services.audit import write_audit
 from app.services.iam import accessible_org_ids
 from app.services.wechat_identity import WeChatIdentityError, resolve_member_session
 
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
+channel_router = APIRouter(prefix=router.prefix, tags=["knowledge"])
 seed = json.loads((Path(__file__).parents[1] / "data/service_knowledge.json").read_text(encoding="utf8"))
 BASE = {row["id"]: row for row in seed["entries"]}
 CATEGORIES = ["入塾申请", "报名与签到", "学习与学分", "身份与服务", "运营办理"]
@@ -119,12 +121,12 @@ def published(response, operator=False):
     return envelope(response, {"version": 1, "entries": [r for r in rows if r["audience"] in allowed]})
 
 
-@router.get("/public")
+@channel_router.get("/public")
 def public(response: Response):
     return published(response)
 
 
-@router.get("/operator")
+@channel_router.get("/operator")
 def operator(response: Response, user=Depends(current_user)):
     return published(response, "followups:manage" in user["permissions"])
 
@@ -142,6 +144,7 @@ def center(response: Response, user=Depends(require_permission("knowledge:edit")
     questions = fetch_all("SELECT feedback_id,channel,question,created_at FROM knowledge_feedback "
                           "WHERE resolved_by IS NULL ORDER BY created_at DESC LIMIT 200")
     return envelope(response, dict(items=rows, feedback=questions, categories=CATEGORIES,
+                                   admin_only=get_settings().is_production,
                                    user_id=user["id"], can_review=can_review))
 
 
@@ -235,7 +238,7 @@ def collect(body, channel):
     return {"success": True}
 
 
-@router.post("/feedback/member")
+@channel_router.post("/feedback/member")
 def feedback_member(body: Feedback, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
     try:
         resolve_member_session(_session_token(credentials))
@@ -244,7 +247,7 @@ def feedback_member(body: Feedback, credentials: HTTPAuthorizationCredentials | 
     return collect(body, "小程序")
 
 
-@router.post("/feedback/operator")
+@channel_router.post("/feedback/operator")
 def feedback_operator(body: Feedback, user=Depends(require_permission("followups:manage"))):
     return collect(body, "企微")
 
