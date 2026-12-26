@@ -183,6 +183,10 @@ Page({
     wx.navigateTo({ url: "/pages/checkin/events" });
   },
 
+  openAssistant() {
+    wx.navigateTo({ url: "/pages/assistant/index" });
+  },
+
   toggleAccountSettings() {
     if (!this.data.unbinding) this.setData({ accountSettingsOpen: !this.data.accountSettingsOpen });
   },

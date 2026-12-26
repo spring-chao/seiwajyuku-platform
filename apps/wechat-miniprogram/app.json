@@ -1,6 +1,7 @@
 {
   "pages": [
     "pages/home/index",
+    "pages/assistant/index",
     "pages/learning/index",
     "pages/history/index",
     "pages/credits/index",

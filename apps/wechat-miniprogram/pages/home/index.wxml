@@ -1,7 +1,13 @@
 <view class="page-shell">
   <teaching-goals id="goalPanel" wx:if="{{!loading && member}}" automatic="{{true}}" />
   <view class="hero-card">
-    <view class="eyebrow">学长服务</view>
+    <view class="hero-top">
+      <view class="eyebrow">学长服务</view>
+      <button class="ask-shu" bindtap="openAssistant" aria-label="问小塾，进入学长问答">
+        <view class="ask-icon" aria-hidden="true"><view></view><view></view></view>
+        <text>问小塾</text>
+      </button>
+    </view>
     <view class="hero-title">{{identityState === 'bound' ? '欢迎回来' : '学长服务助手'}}</view>
     <view class="hero-copy">{{identityState === 'bound' ? '学习服务从这里开始' : identityState === 'unbound' ? '绑定身份，开启您的学长服务' : '学长服务'}}</view>
   </view>
