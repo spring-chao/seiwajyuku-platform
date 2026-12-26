@@ -1,13 +1,14 @@
 from datetime import timedelta
 from uuid import uuid4
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
 from app.api import auth, knowledge
 from app.core.security import create_token
 from app.db import fetch_one
-from app.main import app
+from app.main import app, register_knowledge
 from app.migrations import run_migrations
 from app.services.iam import create_user, user_context
 
@@ -27,6 +28,26 @@ def actors():
                          password=uuid4().hex, roles=["operations_admin"],
                          scopes=[{"scope_type": "SUBTREE", "org_unit_id": "org-suzhou"}])
     return client, headers(editor), headers(admin)
+
+
+def test_production_exposes_authenticated_management_only(actors, monkeypatch):
+    from types import SimpleNamespace
+
+    _, editor, reviewer = actors
+    production = FastAPI()
+    register_knowledge(production, "production")
+    monkeypatch.setattr(knowledge, "get_settings", lambda: SimpleNamespace(is_production=True))
+    with TestClient(production, base_url="http://testserver" + BASE + "/") as client:
+        for route in ("center", "files", "material-classes"):
+            assert client.get(route).status_code == 401
+            assert client.get(route, headers=editor).status_code == 200
+        assert client.get("center", headers=reviewer).json()["data"]["admin_only"] is True
+        assert client.post("files").status_code == 401
+        assert client.put("draft/new", json=draft()).status_code == 401
+        for route in ("public", "operator", "materials", "materials/any"):
+            assert client.get(route, headers=reviewer).status_code == 404
+        for route in ("feedback/operator", "feedback/member"):
+            assert client.post(route, headers=reviewer).status_code == 404
 
 
 def draft():

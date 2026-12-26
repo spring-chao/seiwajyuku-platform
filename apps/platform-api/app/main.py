@@ -238,13 +238,21 @@ async def mcp_transport_security_guard(request: Request, call_next):
     return await call_next(request)
 
 
+def register_knowledge(target: FastAPI, environment: str) -> None:
+    from app.api import knowledge, knowledge_files
+    from app.core.settings import SAFE_ENVIRONMENTS
+
+    if environment in SAFE_ENVIRONMENTS or environment == "production":
+        target.include_router(knowledge.router)
+        target.include_router(knowledge_files.router)
+    if environment in SAFE_ENVIRONMENTS:
+        target.include_router(knowledge.channel_router)
+        target.include_router(knowledge_files.member_router)
+
+
 app.include_router(system_router)
 app.include_router(auth_router)
-if settings.app_env in {"dev", "test", "staging"}:
-    from app.api.knowledge import router as knowledge_router
-    app.include_router(knowledge_router)
-    from app.api.knowledge_files import router as knowledge_files_router
-    app.include_router(knowledge_files_router)
+register_knowledge(app, settings.app_env)
 app.include_router(agent_router)
 if settings.app_env in {"dev", "test", "staging"}:
     from app.api.wecom_actions import router as wecom_actions_router

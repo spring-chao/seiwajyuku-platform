@@ -18,6 +18,7 @@ export type Entry = {
   updated_at: string;
 };
 export type Center = {
+  admin_only: boolean;
   items: Entry[];
   categories: string[];
   user_id: number;

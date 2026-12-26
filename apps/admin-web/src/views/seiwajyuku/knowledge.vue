@@ -234,7 +234,10 @@ onMounted(() => run());
     <header>
       <div>
         <h2>知识库管理中心</h2>
-        <p>管理「问小塾」和企微的通用答复。修改在审核通过后生效。</p>
+        <p v-if="center?.admin_only">
+          当前仅开放管理端。可整理、审核和发布内容，小程序和企微尚未接入此知识库。
+        </p>
+        <p v-else>管理「问小塾」和企微的通用答复。修改在审核通过后生效。</p>
       </div>
       <div>
         <input
@@ -281,7 +284,7 @@ onMounted(() => run());
             <el-alert
               type="warning"
               :closable="false"
-              title="班级只用于查找。审核通过后，所有已绑定的学长都可下载完整文件。"
+              title="班级只用于查找。文件审核通过且小程序接入后，所有已绑定的学长都可下载完整文件。"
             />
             <el-form label-position="top">
               <el-form-item label="适用班级">
@@ -382,7 +385,9 @@ onMounted(() => run());
                   "
                   >{{
                     row.share_status === "published"
-                      ? "全体学长可下载"
+                      ? center.admin_only
+                        ? "审核通过，待小程序接入"
+                        : "全体学长可下载"
                       : "下载待审核"
                   }}</el-tag
                 >
@@ -669,8 +674,9 @@ onMounted(() => run());
             type="primary"
             :disabled="busy"
             @click="
-              confirmAction('审核通过后，两端将按可见范围使用这份答复。', () =>
-                decide(current!, 'approve')
+              confirmAction(
+                '确认发布这份答复？小程序和企微接入后将按可见范围使用。',
+                () => decide(current!, 'approve')
               )
             "
             >审核并发布</el-button
