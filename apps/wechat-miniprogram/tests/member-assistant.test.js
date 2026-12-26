@@ -65,6 +65,47 @@ test("managed public answers and opt-in feedback do not forward the original con
     method: "POST", auth: true, data: {question: "如何借阅书籍"}}]);
 });
 
+test("all bound members can select another class, year, month and meeting material without sending chat", async () => {
+  const file = (n, props) => ({file_id:"doc" + String(n).padStart(29, "a"), ext:"pptx", class_name:"远山班",
+    study_year:2, study_month:3, material:"PPT", meeting:"班会", byte_size:3000, ...props});
+  const rows = [file(1), file(2,{study_year:1}), file(3,{study_month:2}), file(4,{class_name:"示例班"}),
+    file(5,{material:"流程", ext:"pdf"}), file(6,{meeting:"小组学习会"}), file(7,{file_id:"../other"})];
+  const h = harness(url => url.endsWith("/materials") ? rows : {base64:"YQ=="});
+  const q = "下载远山班第二学年第三个月的班会流程、PPT";
+  const guest = harness(null, "");
+  await guest.page.ask(q);
+  assert.equal(guest.last().link, "bind");
+  assert.equal(guest.calls.length, 0);
+  await h.page.ask(q);
+  assert.deepEqual(h.last().files.map(r => r.id), [rows[0].file_id, rows[4].file_id]);
+  assert.deepEqual(h.calls,[{url:"/api/v1/knowledge/materials",auth:true}]);
+  const event = id => ({currentTarget:{dataset:{id:h.last().id, file:id}}});
+  await h.page.download(event("untrusted"));
+  assert.equal(h.calls.length, 1);
+  const opened = [];
+  Object.assign(h.wx, {showLoading(){}, hideLoading(){}, env:{USER_DATA_PATH:"tmp"},
+    getFileSystemManager:()=>({writeFile: opts => opts.success(),unlink(){}}),
+    openDocument: opts => opened.push(opts)});
+  await h.page.download(event(rows[0].file_id));
+  assert.equal(opened[0].showMenu, true);
+  assert.equal(opened[0].fileType, "pptx");
+  assert.equal(h.calls[1].url, "/api/v1/knowledge/materials/" + rows[0].file_id);
+  await h.page.ask("远山班第3个月的小组学习会课件");
+  assert.deepEqual(h.last().files.map(r => r.id), [rows[5].file_id]);
+  await h.page.ask("本班班会资料下载");
+  assert.deepEqual(h.last().files.map(r => r.id), [rows[3].file_id]);
+  await h.page.ask("下载未知班的班会PPT");
+  assert.match(h.last().text, /暂未找到/);
+  await h.page.ask("班会和小组学习会资料下载");
+  assert.equal(h.last().files.length, 5);
+  h.page.nextFiles(event());
+  assert.equal(h.last().files.length, 6);
+  h.app.globalData.personSessionToken = "other-account";
+  await h.page.download(event(rows[0].file_id));
+  assert.equal(opened.length, 1);
+  assert.ok(h.calls.every(r => r.auth && !r.url.includes("班")));
+});
+
 test("home and all answer actions point to registered self-service pages", () => {
   const routes = JSON.parse(read("app.json")).pages;
   assert.ok(routes.includes("pages/assistant/index"));

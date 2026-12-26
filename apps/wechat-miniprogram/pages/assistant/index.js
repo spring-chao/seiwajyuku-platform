@@ -12,6 +12,7 @@ Page({
 
   onLoad() {
     if (getApp().globalData.environment === "PRODUCTION") return;
+    this.setData({ downloads: true });
     request("/api/v1/knowledge/public", { timeout: 5000 }).then(res => {
       if (res.success === true) this._guide = publicGuide(res.data);
     }).catch(() => { /* The bundled public guide remains available offline. */ });
@@ -43,17 +44,68 @@ Page({
   },
 
   onShow() {
+    this.removePreview();
     showPrivatePage(this);
     this._token = sessionToken();
   },
 
   onHide() {
+    this._more = null;
     this._lastIntent = "";
     this._token = "";
     hidePrivatePage(this, empty());
   },
 
-  onUnload() { this.onHide(); },
+  onUnload() { this.onHide(); this.removePreview(); },
+
+  removePreview() {
+    if (this._preview) {
+      wx.getFileSystemManager().unlink({filePath: this._preview, fail() {}});
+      this._preview = "";
+    }
+  },
+
+  nextFiles(event) {
+    if (!this._token || this._token !== sessionToken() || !this._privateVisible) return this.reset();
+    const item = this.data.messages.find(r => r.id === Number(event.currentTarget.dataset.id));
+    if (!item || !this._more || !this._more[item.id]) return;
+    const rest = this._more[item.id];
+    item.files = item.files.concat(rest.splice(0,5));
+    item.more = rest.length > 0;
+    this.setData({messages: this.data.messages});
+  },
+
+  async download(event) {
+    if (!this._token || this._token !== sessionToken() || !this._privateVisible || this._opening) return;
+    const { id, file } = event.currentTarget.dataset;
+    const message = this.data.messages.find(r => r.id === Number(id));
+    const item = message && message.files && message.files.find(r => r.id === file);
+    if (!item) return;
+    const current = beginPrivateRequest(this, "download");
+    this._opening = true;
+    this.removePreview();
+    wx.showLoading({ title: "下载中", mask: true });
+    try {
+      const res = await request("/api/v1/knowledge/materials/" + item.id, {auth: true, timeout: 30000});
+      if (!current()) return;
+      const fs = wx.getFileSystemManager();
+      const filePath = wx.env.USER_DATA_PATH + "/study-" + item.id + "." + item.ext;
+      await new Promise((success, fail) => fs.writeFile({filePath, data: res.data.base64, encoding: "base64", success, fail}));
+      if (!current()) return fs.unlink({filePath, fail() {}});
+      this._preview = filePath;
+      wx.openDocument({filePath, fileType: item.ext, showMenu: true,
+        fail: () => {
+          this.removePreview();
+          if (current()) wx.showToast({title: "无法打开文件，请联系运营人员核对", icon: "none"});
+        }});
+    } catch (err) {
+      if (current()) wx.showToast({title: err.statusCode === 404 ? "资料已下架，请重新查询" :
+        err.statusCode === 401 ? "请重新绑定学长身份" : "下载失败，请稍后重试", icon: "none"});
+    } finally {
+      wx.hideLoading();
+      this._opening = false;
+    }
+  },
 
   reset() {
     this.onHide();
@@ -100,7 +152,18 @@ Page({
     };
     let result;
     try {
-      result = await resolveAnswer(intent, question, get, Boolean(this._token), guide);
+      result = intent === "materials" && getApp().globalData.environment === "PRODUCTION"
+        ? reply("学习资料请先查看学习资源中心。", "resources")
+        : await resolveAnswer(intent, question, get, Boolean(this._token), guide);
+      if (!current()) return;
+      if (result.remaining) {
+        if (!this._more) this._more = {};
+        this._more[id] = result.remaining;
+        delete result.remaining;
+      }
+      if (this._more) for (const key of Object.keys(this._more)) {
+        if (!messages.some(r => r.id === Number(key))) delete this._more[key];
+      }
       if (guide && this._token && (intent === "unknown" || result.text.startsWith("暂未找到相关指南"))) result.feedback = true;
       if (!current()) return;
       this._lastIntent = intent;
@@ -117,13 +180,13 @@ Page({
         return;
       }
       this._lastIntent = "";
-      result = intent === "events"
+      result = intent === "materials" ? reply("资料目录暂时无法加载，请稍后再试。") : intent === "events"
         ? reply("当前场次暂时无法加载。现场可用微信扫描备用签到码，或请工作人员帮助签到。", "checkin")
         : reply("暂时无法核实您的记录，请稍后再试。", "home");
     }
     if (!current()) return;
     messages[messages.length - 1] = { ...messages[messages.length - 1], ...result };
-    this.setData({ messages, anchor: (intent === "directory" ? "msg" : "end") + id, follow: result.follow, busy: false });
+    this.setData({ messages, anchor: (intent === "directory" || result.files ? "msg" : "end") + id, follow: result.follow, busy: false });
   },
 
   open(event) {

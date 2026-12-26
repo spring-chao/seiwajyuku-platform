@@ -172,3 +172,66 @@ def test_archive_formats(actors):
     sensitive = "内部通讯录\n问：如何报名？\n答：联系老师".encode()
     assert upload("private.txt", sensitive).json()["data"]["count"] == 0
     assert upload("blank.pdf", b"fake").status_code == 422
+
+
+def test_every_bound_member_can_download_only_separately_published_materials(actors):
+    import base64
+    import io
+    import zipfile
+    from test_v12_mvp import _seed_group_leader_fixture
+    from test_wechat_participation_history import _bound_client
+    c, editor, reviewer = actors
+    fixture = _seed_group_leader_fixture()
+    other = "v12-class-other-" + fixture["suffix"]
+    assert other in {r["id"] for r in c.get("material-classes", headers=editor).json()["data"]}
+    headers = {**editor, "X-Knowledge-Filename": "example.pptx"}
+    assert c.post("files", headers=headers, content=b"fake").status_code == 422
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("ppt/presentation.xml", "<presentation/>")
+        z.writestr("ppt/slides/slide1.xml", (
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<a:p><a:t>问：班会如何交流？</a:t></a:p><a:p><a:t>答：轮流分享。</a:t></a:p></p:sld>').encode())
+    data = buf.getvalue()
+    result = c.post("files", headers=headers, content=data).json()["data"]
+    fid = result["file_id"]
+    assert result["count"] == 1
+    meta = dict(class_org_unit_id=other, study_year=2, study_month=3, meeting="班会", material="PPT")
+
+    def change(action, rev, who, **kwargs):
+        return c.post("files/" + fid + "/share", headers=who, json=dict(action=action, revision=rev, **kwargs))
+
+    with _bound_client(fixture) as (_, member):
+        route = "materials/" + fid
+        assert c.get("materials").status_code == 401
+        assert c.get(route, headers=editor).status_code == 401
+        assert c.get("files/" + fid, headers=member).status_code in (401, 403)
+        assert change("submit", 0, editor, listing=dict(meta, study_month=13)).status_code == 422
+        assert change("submit", 0, editor, listing=dict(meta, class_org_unit_id="absent")).status_code == 403
+        assert change("submit", 0, editor, listing=meta).status_code == 200
+        assert change("approve", 1, editor).status_code == 403
+        assert fid not in c.get("materials", headers=member).text
+        assert c.get(route, headers=member).status_code == 404
+        assert change("reject", 1, reviewer).status_code == 200
+        assert change("submit", 2, editor, listing=meta).status_code == 200
+        assert change("approve", 1, reviewer).status_code == 409
+        assert change("approve", 3, reviewer).status_code == 200
+        rows = c.get("materials", headers=member).json()["data"]
+        item = next(r for r in rows if r["file_id"] == fid)
+        assert item["class_name"] == "V1.2其他班" and item["ext"] == "pptx"
+        assert not {"filename", "entry_ids", "author_id", "original"} & item.keys()
+        assert c.get(route).status_code == 401
+        res = c.get(route, headers=member)
+        assert res.headers["cache-control"] == "no-store"
+        assert base64.b64decode(res.json()["data"]["base64"]) == data
+        assert change("withdraw", 4, reviewer).status_code == 200
+        assert c.get(route, headers=member).status_code == 404
+        assert fid not in c.get("materials", headers=member).text
+        assert "班会如何交流" not in c.get("public").text
+
+    private = c.post("files", headers={**headers, "X-Knowledge-Filename": "notes.txt"},
+                     content="内部交流".encode()).json()["data"]["file_id"]
+    assert c.post("files/" + private + "/share", headers=editor,
+                  json=dict(action="submit", revision=0, listing=meta)).status_code == 422

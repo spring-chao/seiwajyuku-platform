@@ -1,19 +1,35 @@
 """Bounded text extraction process. Does not render media, scripts or linked resources."""
 import io
 import json
+import re
 import sys
 import zipfile
 
 
-def read_docx(data):
+def read_office(data, slides=False):
     from defusedxml.ElementTree import fromstring
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         members = archive.infolist()
         if len(members) > 800 or sum(m.file_size for m in members) > 32 * 1024 * 1024:
             raise ValueError()
-        if any(m.filename.lower().endswith((".bin", ".exe", ".vba", ".dll")) for m in members):
+        if any(m.filename.lower().endswith((".bin", ".exe", ".vba", ".dll")) or
+               "/embeddings/" in m.filename.lower() for m in members):
             raise ValueError()
         archive.getinfo("[Content_Types].xml")
+        if slides:
+            archive.getinfo("ppt/presentation.xml")
+            files = sorted((int(match[1]), name) for name in archive.namelist()
+                           if (match := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", name)))
+            if not files:
+                raise ValueError()
+            ns = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+            for index, name in files:
+                root = fromstring(archive.read(name), forbid_dtd=True)
+                if root.tag != "{http://schemas.openxmlformats.org/presentationml/2006/main}sld":
+                    raise ValueError()
+                for p in root.iter(ns + "p"):
+                    yield f"幻灯片{index}", "".join(t.text or "" for t in p.iter(ns + "t"))
+            return
         xml = archive.read("word/document.xml")
         if len(xml) > 4 * 1024 * 1024:
             raise ValueError()
@@ -29,6 +45,7 @@ def read_pdf(data):
     from pypdf import PdfReader
     doc = PdfReader(io.BytesIO(data))
     if doc.is_encrypted:
+        yield "", ""
         return
     for i, page in enumerate(doc.pages):
         if i >= 40:
@@ -51,7 +68,8 @@ if __name__ == "__main__":
             import resource
             resource.setrlimit(resource.RLIMIT_AS, (384 << 20, 384 << 20))
             resource.setrlimit(resource.RLIMIT_CPU, (6, 6))
-        reader = {"pdf": read_pdf, "docx": read_docx, "txt": read_text, "md": read_text}[sys.argv[1]]
+        reader = {"pdf": read_pdf, "docx": read_office, "pptx": lambda data: read_office(data, True),
+                  "txt": read_text, "md": read_text}[sys.argv[1]]
         rows, size, partial = [], 0, False
         for location, text in reader(sys.stdin.buffer.read()):
             text = " ".join(text.split())

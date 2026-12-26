@@ -45,7 +45,18 @@ export const decide = (
 export const resolveFeedback = (id: string) =>
   http.request("post", base + "resolve/" + id);
 
-export type Archive = {
+export type Listing = {
+  class_org_unit_id: string | null;
+  study_year: number;
+  study_month: number;
+  meeting: "班会" | "小组学习会";
+  material: "流程" | "讲义" | "PPT";
+};
+export type Archive = Partial<Listing> & {
+  author_id: number;
+  share_status: "blocked" | "private" | "pending" | "published";
+  share_revision: number;
+  class_name: string | null;
   file_id: string;
   filename: string;
   category: string;
@@ -71,3 +82,16 @@ export const archiveFile = (file: File) =>
   );
 export const downloadFile = (id: string) =>
   http.request<Blob>("get", base + "files/" + id, { responseType: "blob" });
+export const materialClasses = () =>
+  http.request<{ data: { id: string; name: string }[] }>(
+    "get",
+    base + "material-classes"
+  );
+export const shareFile = (
+  row: Archive,
+  action: "submit" | "approve" | "reject" | "withdraw",
+  listing?: Listing
+) =>
+  http.request("post", base + "files/" + row.file_id + "/share", {
+    data: { revision: row.share_revision, action, listing }
+  });

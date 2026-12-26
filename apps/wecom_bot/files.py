@@ -29,8 +29,8 @@ async def attachment(file, hosts):
             info["Content-Disposition"] = resp.headers.get("Content-Disposition", "")
             name = info.get_filename() or file.get("filename", "")
     data = decrypt_file(bytes(buf), file["aeskey"])
-    if not data or len(data) > LIMIT or not re.search(r"\.(?:docx|pdf|txt|md)$", name, re.I):
-        raise Notice("请发送不超过 4 MB、带文件名的 DOCX、PDF、TXT 或 Markdown 文件。")
+    if not data or len(data) > LIMIT or not re.search(r"\.(?:pptx|docx|pdf|txt|md)$", name, re.I):
+        raise Notice("请发送不超过 4 MB、带文件名的 PPTX、DOCX、PDF、TXT 或 Markdown 文件。")
     return name, data
 
 

@@ -9,6 +9,9 @@ import {
   listFiles,
   archiveFile,
   downloadFile,
+  materialClasses,
+  shareFile,
+  type Listing,
   type Archive,
   type Article,
   type Center,
@@ -24,6 +27,22 @@ const labels = {
 };
 const center = ref<Center>();
 const files = ref<Archive[]>([]);
+const classOptions = ref<{ id: string; name: string }[]>([]);
+const materialRow = ref<Archive>();
+const listing = ref<Listing>();
+const dialog = ref(false);
+function prepare(row: Archive) {
+  materialRow.value = row;
+  listing.value = {
+    class_org_unit_id: row.class_org_unit_id || null,
+    meeting:
+      row.meeting || (row.filename.includes("小组") ? "小组学习会" : "班会"),
+    study_year: row.study_year || 1,
+    study_month: row.study_month || 1,
+    material: row.material || (/\.pptx$/i.test(row.filename) ? "PPT" : "流程")
+  };
+  dialog.value = true;
+}
 const selectedFile = ref<Archive>();
 const fileInput = ref<HTMLInputElement>();
 const original = computed(() =>
@@ -55,9 +74,11 @@ function upload(event: Event) {
   if (
     !file.size ||
     file.size > 4194304 ||
-    !/\.(docx|pdf|txt|md)$/i.test(file.name)
+    !/\.(pptx|docx|pdf|txt|md)$/i.test(file.name)
   ) {
-    ElMessage.warning("请选择不超过 4 MB 的 DOCX、PDF、TXT 或 Markdown 文件");
+    ElMessage.warning(
+      "请选择不超过 4 MB 的 PPTX、DOCX、PDF、TXT 或 Markdown 文件"
+    );
     return;
   }
   run(async () => {
@@ -119,19 +140,25 @@ async function run(action?: () => Promise<unknown>) {
   try {
     if (action) {
       await action();
+      dialog.value = false;
       visible.value = false;
       ElMessage.success("操作成功");
     }
     center.value = (await loadCenter()).data;
     files.value = (await listFiles()).data;
+    classOptions.value = (await materialClasses()).data;
   } catch (e: any) {
     const detail = e?.response?.data?.detail;
     error.value =
       typeof detail === "string"
         ? detail
         : "操作未完成，请检查填写内容和网络后刷新核对。";
-    if (!visible.value || [401, 403].includes(e?.response?.status)) {
+    if (
+      (!visible.value && !dialog.value) ||
+      [401, 403].includes(e?.response?.status)
+    ) {
       center.value = undefined;
+      dialog.value = false;
       visible.value = false;
     }
     ElMessage.error(error.value);
@@ -214,7 +241,7 @@ onMounted(() => run());
           ref="fileInput"
           hidden
           type="file"
-          accept=".pdf,.docx,.txt,.md"
+          accept=".pptx,.pdf,.docx,.txt,.md"
           @change="upload"
         />
         <el-button @click="run()">刷新</el-button>
@@ -243,10 +270,85 @@ onMounted(() => run());
         <el-tab-pane name="files" :label="'资料归档 ' + files.length" />
       </el-tabs>
       <template v-if="tab === 'files'">
+        <el-dialog
+          v-model="dialog"
+          title="申请开放学长下载"
+          width="min(480px,94vw)"
+          destroy-on-close
+        >
+          <template v-if="listing && materialRow">
+            <p>{{ materialRow.filename }}</p>
+            <el-alert
+              type="warning"
+              :closable="false"
+              title="班级只用于查找。审核通过后，所有已绑定的学长都可下载完整文件。"
+            />
+            <el-form label-position="top">
+              <el-form-item label="适用班级">
+                <el-select
+                  v-model="listing.class_org_unit_id"
+                  filterable
+                  clearable
+                  :value-on-clear="null"
+                  placeholder="通用（不限班级）"
+                >
+                  <el-option
+                    v-for="c in classOptions"
+                    :key="c.id"
+                    :label="c.name"
+                    :value="c.id"
+                  />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="学习进度（按学习顺序填写）">
+                第
+                <el-input-number
+                  v-model="listing.study_year"
+                  :min="1"
+                  :max="3"
+                  :precision="0"
+                  size="small"
+                />
+                学年 第
+                <el-input-number
+                  v-model="listing.study_month"
+                  :min="1"
+                  :max="12"
+                  :precision="0"
+                  size="small"
+                />
+                个月
+              </el-form-item>
+              <el-form-item label="会议类型">
+                <el-radio-group v-model="listing.meeting">
+                  <el-radio value="班会">班会</el-radio
+                  ><el-radio value="小组学习会">小组学习会</el-radio>
+                </el-radio-group>
+              </el-form-item>
+              <el-form-item label="资料类型">
+                <span v-if="listing.material === 'PPT'">PPT</span>
+                <el-radio-group v-else v-model="listing.material">
+                  <el-radio value="流程">流程</el-radio
+                  ><el-radio value="讲义">讲义</el-radio>
+                </el-radio-group>
+              </el-form-item>
+            </el-form>
+          </template>
+          <template #footer>
+            <el-button @click="dialog = false">取消</el-button>
+            <el-button
+              :disabled="!listing?.study_month || !listing?.study_year"
+              :loading="busy"
+              type="primary"
+              @click="run(() => shareFile(materialRow!, 'submit', listing))"
+              >提交下载审核</el-button
+            >
+          </template>
+        </el-dialog>
         <el-alert
           type="info"
           :closable="false"
-          title="支持 4 MB 以内的 DOCX、PDF、TXT 和 Markdown。请只上传获准用于知识库的资料。重复文件只归档一次，自动提取的答复须逐条审核。"
+          title="每份不超过 4 MB。PPTX、DOCX 和 PDF 可单独申请开放下载，TXT 和 Markdown 仅用于归档与提取问答。发布问答不会开放原件。"
         />
         <el-table :data="files" empty-text="暂无归档资料">
           <el-table-column label="归档原件" min-width="240"
@@ -260,6 +362,79 @@ onMounted(() => run());
             </template></el-table-column
           >
           <el-table-column label="提取结果" prop="note" min-width="205" />
+          <el-table-column label="学长下载" min-width="225">
+            <template #default="{ row }">
+              <span v-if="row.share_status === 'blocked'">仅归档</span>
+              <template v-else-if="row.share_status === 'private'">
+                <el-button
+                  v-if="row.author_id === center.user_id"
+                  type="primary"
+                  link
+                  @click="prepare(row as Archive)"
+                  >申请开放下载</el-button
+                >
+                <span v-else>未开放</span>
+              </template>
+              <template v-else>
+                <el-tag
+                  :type="
+                    row.share_status === 'published' ? 'success' : 'warning'
+                  "
+                  >{{
+                    row.share_status === "published"
+                      ? "全体学长可下载"
+                      : "下载待审核"
+                  }}</el-tag
+                >
+                <p>
+                  {{ row.class_name || "通用" }} · 第{{
+                    row.study_year
+                  }}学年第{{ row.study_month }}个月 · {{ row.meeting
+                  }}{{ row.material }}
+                </p>
+                <template
+                  v-if="
+                    row.share_status === 'pending' &&
+                    center.can_review &&
+                    row.author_id !== center.user_id
+                  "
+                >
+                  <el-button
+                    type="primary"
+                    link
+                    @click="
+                      confirmAction(
+                        '请核对原件、隐藏页、批注、备注、链接和使用授权。确认允许所有已绑定的学长跨班下载这份完整文件？',
+                        () => shareFile(row as Archive, 'approve')
+                      )
+                    "
+                    >审核开放</el-button
+                  >
+                  <el-button
+                    link
+                    @click="
+                      confirmAction('退回下载申请？', () =>
+                        shareFile(row as Archive, 'reject')
+                      )
+                    "
+                    >退回</el-button
+                  >
+                </template>
+                <el-button
+                  v-else
+                  link
+                  @click="
+                    confirmAction('确认撤回？此前已下载的副本无法收回。', () =>
+                      shareFile(row as Archive, 'withdraw')
+                    )
+                  "
+                  >{{
+                    row.share_status === "published" ? "下架" : "撤回申请"
+                  }}</el-button
+                >
+              </template>
+            </template>
+          </el-table-column>
           <el-table-column label="操作" width="225"
             ><template #default="{ row }">
               <el-button
