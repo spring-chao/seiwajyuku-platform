@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 const root = new URL("../", import.meta.url);
 export const catalog = JSON.parse(readFileSync(new URL("apps/wecom_bot/service_knowledge.json", root), "utf8"));
 export const output = new URL("apps/wechat-miniprogram/utils/service-knowledge.js", root);
+export const apiSeed = new URL("apps/platform-api/app/data/service_knowledge.json", root);
 
 export function generate({version, entries}) {
   assert.equal(version, 1);
@@ -36,4 +37,5 @@ export function generate({version, entries}) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   writeFileSync(output, generate(catalog));
+  writeFileSync(apiSeed, readFileSync(new URL("apps/wecom_bot/service_knowledge.json", root)));
 }

@@ -13,6 +13,9 @@
         <button wx:for="{{topics}}" wx:key="name" class="topic {{selected === index ? 'chosen' : ''}}" data-index="{{index}}" bindtap="changeTopic">{{item.name}}</button>
       </view>
       <view class="examples">
+        <button wx:if="{{downloads && selected === 1}}" class="example" data-question="班会和小组学习会资料下载" bindtap="choose">
+          <text>下载班会和小组学习会资料</text><text class="arrow">›</text>
+        </button>
         <button wx:for="{{questions}}" wx:key="*this" class="example" data-question="{{item}}" bindtap="choose">
           <text>{{item}}</text><text class="arrow" aria-hidden="true">›</text>
         </button>
@@ -27,6 +30,11 @@
             <block wx:if="{{item.text}}">
               <view class="source">小塾 · {{item.source}}</view>
               <text class="answer">{{item.text}}</text>
+              <button wx:for="{{item.files}}" wx:key="id" wx:for-item="doc" class="action" bindtap="download" data-id="{{item.id}}" data-file="{{doc.id}}">
+                <text style="white-space: pre-wrap">{{doc.label}}</text><text>下载</text>
+              </button>
+              <button wx:if="{{item.more}}" class="action" bindtap="nextFiles" data-id="{{item.id}}">查看更多资料 ›</button>
+              <button wx:if="{{item.feedback}}" class="action" bindtap="feedback">向运营人员反馈问题 ›</button>
               <button wx:if="{{item.action}}" class="action" data-id="{{item.id}}" bindtap="open">
                 <text>{{item.action}}</text><text aria-hidden="true">›</text>
               </button>

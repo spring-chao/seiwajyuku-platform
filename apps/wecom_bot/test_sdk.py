@@ -18,6 +18,44 @@ from .worker import SafeLogger, Worker, main
 
 
 class WeComSmokeTest(IsolatedAsyncioTestCase):
+    async def test_private_file_requires_editor_and_deduplicates_events(self):
+        from .files import attachment
+        from .platform import Notice
+        with self.assertRaises(Notice):
+            await attachment({"url": "https://other.invalid/f", "aeskey": "mock"}, ("cdn.invalid",))
+        uploads, out, permissions = [], [], []
+
+        async def send(frame, stream, text, done):
+            if done:
+                out.append(text)
+
+        def platform(req):
+            if req.url.path == "/api/v1/me":
+                return httpx.Response(200, json={"success": True, "data": {"id": 2, "permissions": permissions}})
+            assert req.url.path == "/api/v1/knowledge/files"
+            uploads.append(req.content)
+            return httpx.Response(200, json={"success": True, "data": dict(
+                category="学习与学分", duplicate=False, count=1, file_id="sample", note="请核对")})
+
+        with (TemporaryDirectory() as tmp,
+              httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(platform)) as http,
+              patch("wecom_bot.files.attachment", return_value=("demo.txt", b"example")) as get):
+            path = Path(tmp) / "mock.json"
+            path.write_text(json.dumps({"bot_id":"test", "corp_id":"test", "bindings":[
+                {"userid":"me", "operator_id":2, "access_token":"mock"}]}))
+            worker = Worker("test","test",path,"mock","mock",http,managed_knowledge=True,file_hosts=("cdn.invalid",))
+            body = {"msgtype":"file","aibotid":"test","msgid":"1","chattype":"group","from":{"userid":"me"},"file":{}}
+            await worker.handle({"body": body},send)
+            body["chattype"] = "single"
+            await worker.handle({"body": body},send)
+            get.assert_not_called()
+            permissions.append("knowledge:edit")
+            body["msgid"] = "2"
+            await worker.handle({"body": body},send)
+            await worker.handle({"body": body},send)
+            self.assertEqual(uploads, [b"example"])
+            self.assertIn("已归档",out[-1])
+
     async def test_private_briefing_across_new_year(self):
         now = datetime(2026, 12, 31, 23, 59, tzinfo=CST)
         out = []

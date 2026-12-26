@@ -15,14 +15,15 @@ def normalize(text):
                   re.sub(r"[\s，。？！?!：:,.]", "", text))
 
 
-def lookup(text, can_manage):
+def lookup(text, can_manage, catalog=None):
     q = normalize(text)
     explicit = q.startswith(("知识库", "服务指南"))
     if len(text) > 150 or SENSITIVE.search(text):
         return "请勿发送敏感信息，请简短提问。" if explicit else None
     if explicit:
         q = normalize(q.removeprefix("知识库").removeprefix("服务指南"))
-    visible = [r for r in _catalog["entries"] if r["audience"] == "public"
+    rows = (catalog or _catalog)["entries"]
+    visible = [r for r in rows if r["audience"] == "public"
                or (can_manage and r["audience"] == "operator")]
     categories = dict.fromkeys(r["category"] for r in visible)
     if explicit and not q:
@@ -31,7 +32,7 @@ def lookup(text, can_manage):
         return q + " · 回复完整问题查看解答\n" + "\n".join(
             r["question"] for r in visible if r["category"] == q)
     matches = []
-    for row in _catalog["entries"]:
+    for row in rows:
         phrases = [normalize(p) for p in [row["question"], *row["aliases"]]]
         if q in phrases:
             if row not in visible:
