@@ -1,0 +1,51 @@
+<view class="assistant">
+  <view class="topbar">
+    <view class="brand"><view class="avatar" aria-hidden="true"><view></view><view></view></view>小塾</view>
+    <button wx:if="{{messages.length}}" class="reset" bindtap="reset">清空对话</button>
+    <text wx:else class="context">学长服务助手</text>
+  </view>
+  <scroll-view class="conversation" scroll-y scroll-into-view="{{anchor}}" scroll-with-animation>
+    <view class="welcome" wx:if="{{!messages.length}}">
+      <view class="kicker">江南塾 · 学长服务</view>
+      <view class="heading">学长好，今天想问什么？</view>
+      <view class="summary">我可以帮您找签到入口、查询本人学分，<text>也能和您一起回顾最近的学习。</text></view>
+      <view class="tabs">
+        <button wx:for="{{topics}}" wx:key="name" class="topic {{selected === index ? 'chosen' : ''}}" data-index="{{index}}" bindtap="changeTopic">{{item.name}}</button>
+      </view>
+      <view class="examples">
+        <button wx:for="{{questions}}" wx:key="*this" class="example" data-question="{{item}}" bindtap="choose">
+          <text>{{item}}</text><text class="arrow" aria-hidden="true">›</text>
+        </button>
+      </view>
+    </view>
+    <view class="thread" wx:else>
+      <view wx:for="{{messages}}" wx:key="id" class="turn" id="msg{{item.id}}">
+        <view class="mine" wx:if="{{item.question}}">{{item.question}}</view>
+        <view class="response">
+          <view class="avatar small" aria-hidden="true"><view></view><view></view></view>
+          <view class="bubble">
+            <block wx:if="{{item.text}}">
+              <view class="source">小塾 · {{item.source}}</view>
+              <text class="answer">{{item.text}}</text>
+              <button wx:if="{{item.action}}" class="action" data-id="{{item.id}}" bindtap="open">
+                <text>{{item.action}}</text><text aria-hidden="true">›</text>
+              </button>
+            </block>
+            <view class="progress" wx:else>正在查找答案…</view>
+          </view>
+        </view>
+        <view wx:if="{{index === messages.length - 1 && follow.length}}" class="related">
+          <button wx:for="{{follow}}" wx:for-item="prompt" wx:key="*this" class="prompt" data-question="{{prompt}}" bindtap="choose">{{prompt}}</button>
+        </view>
+        <view class="tail" id="end{{item.id}}"></view>
+      </view>
+    </view>
+  </scroll-view>
+  <view class="composer">
+    <view class="input-shell">
+      <input class="question" placeholder="输入您的问题" placeholder-class="placeholder" value="{{draft}}" maxlength="120" confirm-type="send" cursor-spacing="20" bindinput="edit" bindconfirm="send" disabled="{{busy}}" />
+      <button class="send" disabled="{{busy || !draft}}" bindtap="send">发送</button>
+    </view>
+    <view class="privacy">离开页面后清空对话 · 请勿输入手机号或验证码</view>
+  </view>
+</view>
