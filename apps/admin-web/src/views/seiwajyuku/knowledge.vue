@@ -6,6 +6,10 @@ import {
   saveDraft,
   decide,
   resolveFeedback,
+  listFiles,
+  archiveFile,
+  downloadFile,
+  type Archive,
   type Article,
   type Center,
   type Entry
@@ -19,6 +23,56 @@ const labels = {
   returned: "已退回"
 };
 const center = ref<Center>();
+const files = ref<Archive[]>([]);
+const selectedFile = ref<Archive>();
+const fileInput = ref<HTMLInputElement>();
+const original = computed(() =>
+  files.value.find(f => f.entry_ids.includes(current.value?.id || ""))
+);
+function showFile(row?: Archive) {
+  selectedFile.value = row;
+  keyword.value = "";
+  category.value = "";
+  tab.value = "all";
+}
+async function download(row: Archive) {
+  try {
+    const data = await downloadFile(row.file_id);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(data);
+    link.download = row.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  } catch {
+    ElMessage.error("无法下载原件，请核对权限");
+  }
+}
+function upload(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  if (
+    !file.size ||
+    file.size > 4194304 ||
+    !/\.(docx|pdf|txt|md)$/i.test(file.name)
+  ) {
+    ElMessage.warning("请选择不超过 4 MB 的 DOCX、PDF、TXT 或 Markdown 文件");
+    return;
+  }
+  run(async () => {
+    const { data } = await archiveFile(file);
+    tab.value = "files";
+    selectedFile.value = undefined;
+    ElMessage.info(
+      (data.duplicate ? "已归档过，未重复添加" : "归档完成") +
+        "，关联 " +
+        data.count +
+        " 条问答。" +
+        data.note
+    );
+  });
+}
 const tab = ref("all");
 const keyword = ref("");
 const category = ref("");
@@ -44,6 +98,8 @@ const rows = computed(() =>
     }))
     .filter(
       ({ item, article }) =>
+        (!selectedFile.value ||
+          selectedFile.value.entry_ids.includes(item.id)) &&
         (tab.value === "all" || item.status === tab.value) &&
         (!category.value || category.value === article.category) &&
         [
@@ -67,6 +123,7 @@ async function run(action?: () => Promise<unknown>) {
       ElMessage.success("操作成功");
     }
     center.value = (await loadCenter()).data;
+    files.value = (await listFiles()).data;
   } catch (e: any) {
     const detail = e?.response?.data?.detail;
     error.value =
@@ -128,6 +185,7 @@ function save() {
     keyword.value = "";
     category.value = "";
     tab.value = "draft";
+    selectedFile.value = undefined;
   });
 }
 async function confirmAction(title: string, action: () => Promise<unknown>) {
@@ -152,7 +210,15 @@ onMounted(() => run());
         <p>管理「问小塾」和企微的通用答复。修改在审核通过后生效。</p>
       </div>
       <div>
-        <el-button @click="run()">刷新</el-button
+        <input
+          ref="fileInput"
+          hidden
+          type="file"
+          accept=".pdf,.docx,.txt,.md"
+          @change="upload"
+        />
+        <el-button @click="run()">刷新</el-button>
+        <el-button v-if="center" @click="fileInput?.click()">上传资料</el-button
         ><el-button v-if="center" type="primary" @click="open()"
           >新增问答</el-button
         >
@@ -174,9 +240,47 @@ onMounted(() => run());
           name="feedback"
           :label="'待处理反馈 ' + center.feedback.length"
         />
+        <el-tab-pane name="files" :label="'资料归档 ' + files.length" />
       </el-tabs>
-      <template v-if="tab !== 'feedback'">
+      <template v-if="tab === 'files'">
+        <el-alert
+          type="info"
+          :closable="false"
+          title="支持 4 MB 以内的 DOCX、PDF、TXT 和 Markdown。请只上传获准用于知识库的资料。重复文件只归档一次，自动提取的答复须逐条审核。"
+        />
+        <el-table :data="files" empty-text="暂无归档资料">
+          <el-table-column label="归档原件" min-width="240"
+            ><template #default="{ row }">
+              <strong>{{ row.filename }}</strong>
+              <p>
+                {{ row.file_id.slice(0, 8) }} · {{ row.category }} ·
+                {{ Math.ceil(row.byte_size / 1024) }} KB ·
+                {{ row.created_at.slice(0, 10) }}
+              </p>
+            </template></el-table-column
+          >
+          <el-table-column label="提取结果" prop="note" min-width="205" />
+          <el-table-column label="操作" width="225"
+            ><template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                :disabled="!row.entry_ids.length"
+                @click="showFile(row as Archive)"
+                >关联问答 {{ row.entry_ids.length }}</el-button
+              >
+              <el-button link @click="download(row as Archive)"
+                >下载原件</el-button
+              >
+            </template></el-table-column
+          >
+        </el-table>
+      </template>
+      <template v-else-if="tab !== 'feedback'">
         <div class="filters">
+          <el-tag v-if="selectedFile" closable @close="showFile()"
+            >资料 {{ selectedFile.file_id.slice(0, 8) }}</el-tag
+          >
           <el-input
             v-model="keyword"
             clearable
@@ -270,6 +374,13 @@ onMounted(() => run());
       destroy-on-close
     >
       <template v-if="form">
+        <el-button
+          v-if="original"
+          type="primary"
+          link
+          @click="download(original)"
+          >核对原件 · {{ original.filename }}</el-button
+        >
         <el-alert
           v-if="current?.reason"
           :title="'退回原因 · ' + current.reason"

@@ -93,6 +93,7 @@ class Platform:
         if user["id"] != self.operator:
             raise Notice("账号与绑定不符，已停止查询，请联系管理员。")
         permissions = user.get("permissions")
+        self.can_archive = isinstance(permissions, list) and "knowledge:edit" in permissions
         return isinstance(permissions, list) and "followups:manage" in permissions
 
     def knowledge(self):

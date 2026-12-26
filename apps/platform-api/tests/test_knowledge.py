@@ -112,3 +112,63 @@ def test_guarded_rollback():
         db.execute("DELETE FROM knowledge_feedback")
         db.executescript(down + up)
         assert db.execute("SELECT COUNT(*) FROM knowledge_entries").fetchone()[0] == 1
+
+
+def test_archive_provenance_and_approval(actors):
+    from urllib.parse import quote
+    c, editor, reviewer = actors
+    headers = {**editor, "X-Knowledge-Filename": quote("盛和塾学习须知20261225.md")}
+    data = "问：怎样领取读书会资料？\n答：请在开课前向班级负责人领取手册。".encode()
+    assert c.post("files", content=data).status_code == 401
+    result = c.post("files", headers=headers, content=data).json()["data"]
+    assert result["count"] == 1 and not result["duplicate"]
+    headers["X-Knowledge-Filename"] = "renamed.txt"
+    assert c.post("files", headers=headers, content=data).json()["data"]["duplicate"]
+    fid = result["file_id"]
+    assert c.get("files/" + fid, headers=reviewer).content == data
+    item = next(r for r in c.get("files", headers=editor).json()["data"] if r["file_id"] == fid)
+    uid, = item["entry_ids"]
+    assert "怎样领取读书会资料" not in c.get("public").text
+    app.dependency_overrides[auth.current_user] = lambda: {"id": 9999999, "permissions": ["knowledge:edit"]}
+    try:
+        assert c.get("files/" + fid).status_code == 404
+        assert fid not in c.get("files").text
+        assert uid not in c.get("center").text
+    finally:
+        del app.dependency_overrides[auth.current_user]
+    decision = dict(action="approve", revision=1)
+    assert c.post("review/" + uid, headers=editor, json=decision).status_code == 403
+    assert c.post("review/" + uid, headers=reviewer, json=decision).status_code == 200
+    row = next(r for r in c.get("public").json()["data"]["entries"] if r["id"] == uid)
+    assert "领取手册" in row["answer"] and "第1行" in row["source"]
+    assert "filename" not in row and "file_id" not in row
+    assert c.post("files", headers=headers, content=data + b"\n").json()["data"]["count"] == 0
+    assert c.post("files", headers=headers, content=b"x" * 4194305).status_code == 413
+    headers["X-Knowledge-Filename"] = "test.exe"
+    assert c.post("files", headers=headers, content=data).status_code == 422
+
+
+def test_archive_formats(actors):
+    import io
+    from docx import Document
+    from pypdf import PdfWriter
+    c, editor, _ = actors
+
+    def upload(name, data):
+        return c.post("files", headers={**editor, "X-Knowledge-Filename": name}, content=data)
+
+    doc = Document()
+    doc.add_paragraph("问：课程讲义何时发放？")
+    doc.add_paragraph("答：签到后在现场领取。")
+    buf = io.BytesIO()
+    doc.save(buf)
+    assert upload("course.docx", buf.getvalue()).json()["data"]["count"] == 1
+    assert upload("course.docx", b"not zip").status_code == 422
+    pdf = PdfWriter()
+    pdf.add_blank_page(width=100, height=100)
+    buf = io.BytesIO()
+    pdf.write(buf)
+    assert upload("scan.pdf", buf.getvalue()).json()["data"]["count"] == 0
+    sensitive = "内部通讯录\n问：如何报名？\n答：联系老师".encode()
+    assert upload("private.txt", sensitive).json()["data"]["count"] == 0
+    assert upload("blank.pdf", b"fake").status_code == 422

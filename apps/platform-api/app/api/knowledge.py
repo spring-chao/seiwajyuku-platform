@@ -131,12 +131,18 @@ def operator(response: Response, user=Depends(current_user)):
 
 @router.get("/center")
 def center(response: Response, user=Depends(require_permission("knowledge:edit"))):
+    can_review = review_allowed(user)
     with transaction() as c:
         rows = list(entries(c).values())
+    if not can_review:
+        rows = [r for r in rows if r["live"] or r["author_id"] == user["id"]]
+        for row in rows:
+            if row["draft"] and row["author_id"] != user["id"]:
+                row.update(draft=None, reason="")
     questions = fetch_all("SELECT feedback_id,channel,question,created_at FROM knowledge_feedback "
                           "WHERE resolved_by IS NULL ORDER BY created_at DESC LIMIT 200")
     return envelope(response, dict(items=rows, feedback=questions, categories=CATEGORIES,
-                                   user_id=user["id"], can_review=review_allowed(user)))
+                                   user_id=user["id"], can_review=can_review))
 
 
 def persist(c, row, user, action):

@@ -52,7 +52,8 @@ def local_intent(model, text):
 
 class Worker:
     def __init__(self, bot_id, corp_id, bindings_path, client_id, secret, http, classifier=None,
-                 *, action_secret="", book=None, push=False, clock=None, managed_knowledge=False):
+                 *, action_secret="", book=None, push=False, clock=None, managed_knowledge=False, file_hosts=()):
+        self.file_hosts = file_hosts if managed_knowledge else ()
         self.managed_knowledge = managed_knowledge
         self.bot_id, self.corp_id, self.path = bot_id, corp_id, bindings_path
         self.client_id, self.secret, self.http = client_id, secret, http
@@ -161,14 +162,18 @@ class Worker:
 
     async def handle(self, frame, send):
         body = frame.get("body")
-        if not isinstance(body, dict) or body.get("msgtype") != "text" or body.get("chattype") != "single":
+        if not isinstance(body, dict) or body.get("chattype") != "single":
             return
-        sender, message = body.get("from"), body.get("text")
+        is_file = body.get("msgtype") == "file" and self.file_hosts
+        if not is_file and body.get("msgtype") != "text":
+            return
+        sender, message = body.get("from"), body.get("file" if is_file else "text")
         if not isinstance(sender, dict) or not isinstance(message, dict):
             return
         if body.get("aibotid") != self.bot_id or sender.get("corpid", self.corp_id) != self.corp_id:
             return
-        uid, mid, text = sender.get("userid"), body.get("msgid"), message.get("content")
+        uid, mid = sender.get("userid"), body.get("msgid")
+        text = "file" if is_file else message.get("content")
         if not all(isinstance(v, str) and v.strip() for v in (uid, mid, text)):
             return
         now = monotonic()
@@ -184,7 +189,11 @@ class Worker:
         async with self.locks[hash(uid) % len(self.locks)]:
             try:
                 await send(frame, stream, "正在核对…", False)
-                reply = await asyncio.to_thread(self.query, uid, text)
+                if is_file:
+                    from .files import receive
+                    reply = await receive(self, uid, message)
+                else:
+                    reply = await asyncio.to_thread(self.query, uid, text)
                 await send(frame, stream, reply, True)
             except Exception as error:
                 LOG.warning("reply failed (%s)", type(error).__name__)
@@ -245,10 +254,12 @@ async def main():
             http, (lambda text: local_intent(model, text)) if model else None,
             action_secret=action_secret, book=book, push=push,
             managed_knowledge=os.getenv("WECOM_KNOWLEDGE_ENABLED") == "true",
+            file_hosts=tuple(h.strip().lower() for h in os.getenv("WECOM_KNOWLEDGE_FILE_HOSTS", "").split(",") if h.strip()),
         )
         ready = asyncio.Event()
 
         @client.on("message.text")
+        @client.on("message.file")
         async def on_text(frame):
             await worker.handle(frame, client.reply_stream)
 

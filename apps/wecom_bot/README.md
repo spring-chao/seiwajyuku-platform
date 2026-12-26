@@ -19,6 +19,8 @@
 
 ### 维护随包内容
 
+如需归档，按[管理中心的资料归档说明](../../docs/operations/knowledge-center.md#资料归档)配置。机器人只接受授权编辑人员单聊发来的文件。文件无需附加指令，任何已启用此功能的机器人都应事先向使用者说明单聊文件会被存档。
+
 1. 在 `apps/wecom_bot/service_knowledge.json` 维护唯一来源，随机器人一起打包。填写稳定编号、分类、问题、常见问法、答复、来源名称和仓库依据路径。一般规则标记为 `public`，跟进操作说明仅标记为 `operator`，分类为「运营办理」。不得录入个人数据、真实凭证、仅适用于某塾的统一承诺或实时业务结果。
 2. 从仓库根目录执行 `node scripts/build_service_knowledge.mjs` 更新小程序公开副本。小程序只接收公开条目的显示和匹配字段。跳转仅使用已有固定页面键，追问可以指向小程序本人查询。提交前核对来源和可见范围，连同生成文件一起提交。
 3. 执行 `node scripts/run_node_tests.mjs miniprogram` 和隔离 API 环境中的 `python -m pytest tests/test_wecom_pilot.py -q`。版本更新后，机器人需重新启动，小程序需随新版本发布。旧版本仍使用随包内容。

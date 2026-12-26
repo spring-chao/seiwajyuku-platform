@@ -44,3 +44,30 @@ export const decide = (
   });
 export const resolveFeedback = (id: string) =>
   http.request("post", base + "resolve/" + id);
+
+export type Archive = {
+  file_id: string;
+  filename: string;
+  category: string;
+  byte_size: number;
+  created_at: string;
+  entry_ids: string[];
+  note: string;
+};
+export const listFiles = () =>
+  http.request<{ data: Archive[] }>("get", base + "files");
+export const archiveFile = (file: File) =>
+  http.request<{ data: { duplicate: boolean; count: number; note: string } }>(
+    "post",
+    base + "files",
+    {
+      data: file,
+      timeout: 30000,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Knowledge-Filename": encodeURIComponent(file.name)
+      }
+    }
+  );
+export const downloadFile = (id: string) =>
+  http.request<Blob>("get", base + "files/" + id, { responseType: "blob" });
