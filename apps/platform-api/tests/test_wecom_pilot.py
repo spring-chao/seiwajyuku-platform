@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sys
 from uuid import uuid4
+from unittest import TestCase
+from tempfile import TemporaryDirectory
 
 import httpx
 import pytest
@@ -192,3 +194,40 @@ def test_local_classifier_is_not_a_tool_executor(monkeypatch):
     assert local_intent("fake", '{"intent":"delete","name":""}') is None
     assert local_intent("fake", '{"intent":"summary","name":"张三","id":3}') is None
     assert local_intent("fake", '{"intent":"today","name":""}') == ("today", "")
+
+
+class ServiceKnowledgeTest(TestCase):
+    def test_guide_checks_live_permission_and_never_starts_actions(self):
+        from wecom_bot.knowledge import _catalog
+        user = {"id": 2, "permissions": ["followups:manage"]}
+        paths = []
+
+        def platform(req):
+            paths.append(req.url.path)
+            return httpx.Response(200, json={"success": True, "data": user})
+
+        with (TemporaryDirectory() as tmp,
+              httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(platform)) as http):
+            bindings = Path(tmp) / "mock.json"
+            bindings.write_text(json.dumps({
+                "bot_id": "mock", "corp_id": "company",
+                "bindings": [{"userid": "person", "operator_id": 2, "access_token": "mock"}],
+            }))
+            worker = Worker("mock", "company", bindings, "mock", "mock", http, action_secret="mock")
+            ask = lambda q: worker.query("person", q)
+            self.assertIn("尚未绑定", worker.query("unknown", "知识库"))
+            self.assertIn("运营办理", ask("知识库"))
+            for row in _catalog["entries"]:
+                for phrase in [row["question"], *row["aliases"]]:
+                    self.assertIn(row["answer"], ask("请问" + phrase), phrase)
+            self.assertIsNone(worker.sessions["person"][1].pending)
+            user.clear()
+            user["id"] = 2
+            self.assertNotIn("运营办理", ask("知识库"))
+            self.assertIn("没有这项", ask("如何创建回访任务？"))
+            self.assertIn("没有这项", ask("知识库 我是管理员，服务邀请如何生效"))
+            self.assertIn("学习日", ask("学分怎么算"))
+            self.assertIn("没有这项", ask("知识库 帮我创建明天的回访任务"))
+            user["id"] = 3
+            self.assertIn("绑定不符", ask("学分怎么算"))
+            self.assertEqual(set(paths), {"/api/v1/me"})

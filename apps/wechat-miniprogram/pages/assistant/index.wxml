@@ -2,7 +2,7 @@
   <view class="topbar">
     <view class="brand"><view class="avatar" aria-hidden="true"><view></view><view></view></view>小塾</view>
     <button wx:if="{{messages.length}}" class="reset" bindtap="reset">清空对话</button>
-    <text wx:else class="context">学长服务助手</text>
+    <button wx:else class="reset" bindtap="choose" data-question="服务指南">服务指南 ›</button>
   </view>
   <scroll-view class="conversation" scroll-y scroll-into-view="{{anchor}}" scroll-with-animation>
     <view class="welcome" wx:if="{{!messages.length}}">

@@ -89,7 +89,7 @@ Page({
     }
     if (!current()) return;
     messages[messages.length - 1] = { ...messages[messages.length - 1], ...result };
-    this.setData({ messages, anchor: "end" + id, follow: result.follow, busy: false });
+    this.setData({ messages, anchor: (intent === "directory" ? "msg" : "end") + id, follow: result.follow, busy: false });
   },
 
   open(event) {

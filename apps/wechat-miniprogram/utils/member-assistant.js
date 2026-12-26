@@ -2,6 +2,26 @@
 const { creditSummaryDisplay, integerPoints } = require("./credit-display");
 const { historyPath, readHistory } = require("./participation-history");
 const { checkinTarget, displayEvent } = require("./checkin");
+const entries = require("./service-knowledge");
+const categories = [...new Set(entries.map(row => row.category))];
+const normalize = text => text.replace(/[\s，。？！?!：:,.]/g, "")
+  .replace(/^(?:小塾)?(?:请问一下|请问|我想问一下|请教一下|我想知道)?/, "");
+
+function searchGuide(question) {
+  const query = normalize(question);
+  const explicit = /^(知识库|服务指南)/.test(query);
+  const term = normalize(query.replace(/^(知识库|服务指南)/, ""));
+  if (explicit && !term) return reply("请选择分类，或输入「知识库」加关键词查找问题。", "", categories);
+  const matches = [];
+  for (const row of entries) {
+    const phrases = [row.question, ...row.aliases].map(normalize);
+    if (phrases.includes(term)) return row.id;
+    if (term === row.category || (explicit && phrases.some(p => p.includes(term)))) matches.push(row.question);
+  }
+  if (matches.length) return reply("点选问题查看解答。", "", matches);
+  if (explicit) return reply("暂未找到相关指南，请换个关键词或向工作人员核实。", "", categories);
+  return null;
+}
 
 const links = {
   bind: ["去绑定身份", "/pages/identity/bind"],
@@ -35,6 +55,8 @@ const general = () => reply("我还不能准确回答这个问题。可以换个
 function intentOf(question, last = "") {
   const q = question.replace(/[\s。？！?，,！]/g, "");
   if (sensitive.test(question)) return "sensitive";
+  const match = searchGuide(question);
+  if (match) return typeof match === "string" ? match : "directory";
   if (/代签|帮我签到|帮他签到|替.*签到|帮.*(改|补|删|提交|报名)|导出|名单|统计全|全班|全组|排名|他人|其他学长|别人|同学的|[他她]的|谁的|学长.*(学分|班级|记录|手机|资料)|通讯录|联系方式|关怀备注|后台权限|续费情况/.test(q)) return "private";
   if (/的(学分|班级|小组|学习记录|参加记录)/.test(q)
       && !/我(自己)?的|本人(的)?|自己(的)?|本学年|今年|去年|最近/.test(q)) return "private";
@@ -72,33 +94,25 @@ function intentOf(question, last = "") {
 }
 
 function guide(intent, signedIn) {
-  const memberLink = key => signedIn ? key : "bind";
+  const item = entries.find(row => row.id === intent);
+  if (item) {
+    let link = item.link;
+    if (link === "bind" && signedIn) link = "home";
+    if (link && !signedIn && !["home", "checkin"].includes(link)) link = "bind";
+    return reply(item.answer, link, item.follow, item.source);
+  }
   switch (intent) {
     case "sensitive": return reply("请勿在问答中填写手机号、密码、证件号或验证码。可以只描述您遇到的问题。");
     case "private": return reply("我只能协助您查看本人信息，不能查询其他人的资料、替您提交申请或代签。", "", ["我的学习记录", "现场怎么签到？"]);
     case "hello": return reply("学长好！我能解答签到、身份绑定和学习服务问题，也能帮您查自己的学分、班级和参与记录。", "", ["今天有哪些签到场次？", "我的学分", "我在哪个班？"]);
     case "thanks": return reply("不客气，学长。祝您学习顺利！");
-    case "bind": return reply("在「绑定我的身份」填写平台登记的正式姓名和手机号，再点「验证并绑定」。若资料不匹配，请联系工作人员核对登记信息。", signedIn ? "home" : "bind", ["如何解除绑定？"]);
-    case "unbind": return reply("回到首页，展开底部「账号与绑定」，点「解除当前微信绑定」并按提示确认。换微信后使用原登记资料重新绑定。", "home");
-    case "join": return reply("请向拟加入的塾索取有效的入塾申请码，用微信打开后核对所属塾，阅读加入守则和缴费说明，再填写申请。已有学员直接使用身份绑定。", "", ["怎么绑定身份？"]);
-    case "fees": return reply("会费、续费和退款需由所属塾工作人员根据当期规则确认。请通过正式渠道核实，勿在问答中发送支付凭证。");
-    case "signup": return reply("活动报名以主办方发布的报名通知为准。请核对活动名称、时间和报名入口。现场签到不能代替报名。", "", ["现场怎么签到？"]);
-    case "checkin": return reply("打开「今日签到」，选择开放中的场次，核对活动和本人信息后点「确认本人签到」。上午、下午和空巴要分别签到。", "checkin", ["签到失败怎么办？", "空巴怎么签到？"]);
-    case "rescue": return reply("先检查场次是否开放，刷新「今日签到」。如果网络异常，可用微信扫现场备用签到码。漏签或报名信息不符，请找现场工作人员核实。", "checkin", ["现在有哪些场次可以签到？"]);
-    case "receipt": return reply("请在对应场次查看「签到成功」或「本场次已签到」提示。仅打开页面不代表签到成功，过往参与情况可在「我的成长」查看。", "checkin", ["我的活动记录", "签到失败怎么办？"]);
-    case "konpa": return reply("空巴意向用于统计人数。即使已选「参加」，晚上仍需在空巴场次单独签到，上午或下午签到不能代替。", "checkin", ["现场怎么签到？"]);
-    case "creditRules": return reply("「我的学习」只统计正式入账的学分。每完成 12 次学习日进入下一学年，新学年从 0 分开始，往年学分仍计入累计总分。每笔计分依据可在学分明细里查看。", memberLink("credits"), ["我有多少学分？", "学分没有到账怎么办？"]);
-    case "missingCredit": return reply("先在「我的学习」核对参与记录，再查看「全部学分记录与详情」。待审批的学分暂不计入总分。仍有疑问时，请把活动名称、日期和场次提供给工作人员核对。", memberLink("learning"), ["我的学习记录", "我的学分"]);
-    case "resources": return reply("在「学习资源中心」选择「三年学习视频」，按年度和学习次数找到对应内容。点二维码可放大查看，也可以复制链接。", memberLink("resources"), ["我在第几个学习周期？", "班组委资料在哪里？"]);
-    case "committee": return reply("在「学习资源中心」选择「班组委运营资料」，可以复制网盘分享链接，或查看班级运营和志愿者培训视频。", memberLink("resources"), ["学习视频在哪里看？"]);
-    case "goals": return reply("在首页点「教学目标达成情况」，选择对应的目标填写或更新自评。「我的学习」中也能找到教学目标。", memberLink("learning"), ["我的学习记录"]);
-    case "volunteer": return reply("在「我的成长」查看当前志工服务。有相应授权时，首页会显示「志工服务」，可进入小组学习会登记等已开放的服务。", memberLink("profile"));
     case "unknown": return general();
     default: return null;
   }
 }
 
 async function resolveAnswer(intent, question, get, signedIn) {
+  if (intent === "directory") return searchGuide(question);
   const faq = guide(intent, signedIn);
   if (faq) return faq;
   if (intent === "events") {
@@ -130,7 +144,7 @@ async function resolveAnswer(intent, question, get, signedIn) {
         lines.push(sum.currentLearningYearLabel + " · " + sum.currentLearningYearPointsLabel);
         if (sum.hasLearningYearProgress) {
           const days = raw.current_learning_year_completed_days;
-          lines.push("本学年已完成 " + days + " / 12 次学习日。");
+          lines.push("本学年班级已完成 " + days + " / 12 次学习日。");
           if (days >= 0 && days < 12) lines.push("距离下一学年还差 " + (12 - days) + " 次学习日。");
         }
       } else lines.push("学习年度待配置，已入账学分计入累计总分。");
