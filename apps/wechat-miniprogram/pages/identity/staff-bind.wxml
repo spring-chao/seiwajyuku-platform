@@ -7,3 +7,4 @@
   </view>
   <view class="privacy-copy">账号停用、离职或后台权限变更后，移动端对应能力会立即失效。</view>
 </view>
+<ask-xiaoshu route-key="identity/staff-bind" />

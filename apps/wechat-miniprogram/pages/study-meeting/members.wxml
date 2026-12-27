@@ -37,3 +37,4 @@
     {{assignment.cycle_error || '当前学习周期暂不可用，请联系运营人员。'}}
   </view>
 </view>
+<ask-xiaoshu route-key="study-meeting/members" />

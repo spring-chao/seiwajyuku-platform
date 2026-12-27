@@ -78,3 +78,4 @@
     <button wx:if="{{accountSettingsOpen}}" class="plain-button" loading="{{unbinding}}" disabled="{{unbinding}}" bindtap="unbind">解除当前微信绑定</button>
   </view>
 </view>
+<ask-xiaoshu route-key="home/index" />

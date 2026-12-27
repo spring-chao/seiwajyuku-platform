@@ -94,3 +94,4 @@
     <button class="plain-button" bindtap="openFallback">姓名 / 团队 / 来宾签到</button>
   </view>
 </view>
+<ask-xiaoshu route-key="checkin/index" />

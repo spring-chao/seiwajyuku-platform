@@ -28,6 +28,7 @@ App({
 
   setPersonSession(token) {
     if (this.globalData.personSessionToken !== (token || "")) {
+      if (this.assistantListeners) this.assistantListeners.forEach(clear => clear());
       this.globalData.studyMeetingDraft = null;
       this.globalData.studyMeetingResult = null;
     }

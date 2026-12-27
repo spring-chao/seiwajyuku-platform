@@ -56,3 +56,4 @@
     </block>
   </block>
 </view>
+<ask-xiaoshu route-key="operations/activity-detail" />

@@ -7,3 +7,4 @@
     <view wx:if="{{detail.can_manage}}" class="section-card"><view class="section-title">处理是否已经续费</view><picker range="{{statuses}}" range-key="label" value="{{statusIndex}}" bindchange="chooseStatus"><view class="field">{{statuses[statusIndex].label}} ›</view></picker><button class="primary-button" loading="{{saving}}" disabled="{{saving}}" bindtap="saveStatus">确认状态</button></view>
   </block>
 </view>
+<ask-xiaoshu route-key="operations/renewal-detail" />

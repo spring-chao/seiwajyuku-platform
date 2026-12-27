@@ -22,3 +22,4 @@
   </block>
   <button wx:if="{{errorMessage}}" class="plain-button" bindtap="onShow">重试加载</button>
 </view>
+<ask-xiaoshu route-key="credits/detail" />

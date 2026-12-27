@@ -18,3 +18,4 @@
   </view>
   <button class="plain-button" bindtap="manageIdentity">身份与解绑</button>
 </view>
+<ask-xiaoshu route-key="operations/index" />

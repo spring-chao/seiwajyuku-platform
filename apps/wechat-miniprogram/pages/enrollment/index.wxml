@@ -281,3 +281,4 @@
     <view class="state-copy strong-copy">当前尚未正式入塾，无需重复提交。</view>
   </view>
 </view>
+<ask-xiaoshu route-key="enrollment/index" />

@@ -2,10 +2,12 @@
   <el-config-provider :locale="currentLocale">
     <router-view />
     <ReDialog />
+    <Xiaoshu />
   </el-config-provider>
 </template>
 
 <script lang="ts">
+import Xiaoshu from "@/components/Xiaoshu.vue";
 import { defineComponent } from "vue";
 import { ElConfigProvider } from "element-plus";
 import { ReDialog } from "@/components/ReDialog";
@@ -15,7 +17,8 @@ export default defineComponent({
   name: "app",
   components: {
     [ElConfigProvider.name]: ElConfigProvider,
-    ReDialog
+    ReDialog,
+    Xiaoshu
   },
   computed: {
     currentLocale() {

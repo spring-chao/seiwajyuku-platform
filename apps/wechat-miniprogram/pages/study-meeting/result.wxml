@@ -16,3 +16,4 @@
   </view>
   <button class="primary-button" bindtap="backHome">返回首页</button>
 </view>
+<ask-xiaoshu route-key="study-meeting/result" />

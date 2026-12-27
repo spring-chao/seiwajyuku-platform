@@ -1,0 +1,34 @@
+@import "./chat.wxss";
+.dock {
+  position: fixed; z-index: 60; right: 8px; margin: 0; padding: 3px 0 5px;
+  width: 58px; height: 62px; border-radius: 23px 23px 17px 17px;
+  line-height: 16px; font-size: 12px; font-weight: 600; color: #762335;
+  background: #fffaf4; border: 1px solid #efd6c4;
+  box-shadow: 0 5px 15px rgba(79,22,34,.16); overflow: visible;
+}
+.dock::after { border: 0; }
+.dock.left { left: 8px; right: auto; }
+.buddy {
+  position: relative; width: 39px; height: 33px; margin: 2px auto;
+  background: linear-gradient(150deg,#b64850,#751a31 85%);
+  border-radius: 17px 17px 13px 13px; box-shadow: inset 0 -3px #67132a;
+}
+.visor {
+  position: absolute; top: 7px; left: 5px; right: 5px; bottom: 8px; border-radius: 12px; background: #ffedcd;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+}
+.visor view { width: 3px; height: 7px; border-radius: 4px; background: #652334; animation: blink 5s infinite; }
+.spark { position: absolute; right: -6px; top: -7px; font-size: 19px; color: #e59e30; text-shadow: 0 1px #fff; }
+@keyframes blink { 0%, 92%, 97%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.12); } }
+.veil { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 110; background: rgba(42,20,25,.32); }
+.sheet {
+  position: fixed; z-index: 111; left: 0; right: 0; bottom: 0; margin: auto; max-width: 580px;
+  border-radius: 36rpx 36rpx 0 0; overflow: hidden; background: #fbf7f3;
+}
+.embedded { height: 78vh; }
+.embedded .welcome { padding: 34rpx 32rpx; }
+.embedded .heading { margin: 12rpx 0 26rpx; font-size: 39rpx; }
+.embedded .topbar { padding: 8rpx 24rpx; }
+.embedded .context { font-size: 24rpx; font-weight: 400; margin-left: 8rpx; }
+.embedded .close { margin-left: 18rpx; background: #f8ece9; color: #802b39; padding: 12rpx 18rpx; border-radius: 30rpx; font-size: 26rpx; }
+.embedded .directory { margin: 24rpx auto; color: #812834; font-size: 26rpx; padding: 10rpx; }

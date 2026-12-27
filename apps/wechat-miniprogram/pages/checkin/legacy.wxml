@@ -10,3 +10,4 @@
   <button wx:if="{{url}}" class="plain-button" bindtap="copyLink">复制本场次签到链接</button>
   <button wx:if="{{errorMessage && !url}}" class="plain-button" bindtap="loadFallback">重试</button>
 </view>
+<ask-xiaoshu route-key="checkin/legacy" />

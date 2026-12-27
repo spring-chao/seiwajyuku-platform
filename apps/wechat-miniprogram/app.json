@@ -41,6 +41,7 @@
     "pages/enrollment/rules",
     "pages/resources/index"
   ],
+  "usingComponents": { "ask-xiaoshu": "/components/xiaoshu/index" },
   "window": {
     "navigationBarTitleText": "学长服务助手",
     "navigationBarBackgroundColor": "#741F2B",

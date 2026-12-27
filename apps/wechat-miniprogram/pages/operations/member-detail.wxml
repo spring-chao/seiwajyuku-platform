@@ -38,3 +38,4 @@
     <view class="action-bar"><button wx:if="{{detail.actions.can_record_care || detail.actions.can_record_renewal}}" class="primary-button" bindtap="recordCare">记录关爱</button><button wx:if="{{detail.actions.can_view_renewal}}" class="plain-button" bindtap="viewRenewal">查看续费</button></view>
   </block>
 </view>
+<ask-xiaoshu route-key="operations/member-detail" />

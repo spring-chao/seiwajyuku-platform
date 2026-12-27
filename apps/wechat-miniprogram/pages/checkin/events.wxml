@@ -16,3 +16,4 @@
     <view class="daily-status {{item.checkin_status === 'open' ? 'daily-open' : ''}}">{{item.checkin_status === 'open' ? '去签到 ›' : item.checkin_status === 'upcoming' ? '未开放' : '已结束'}}</view>
   </button>
 </view>
+<ask-xiaoshu route-key="checkin/events" />

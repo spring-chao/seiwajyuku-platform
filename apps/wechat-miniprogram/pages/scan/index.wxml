@@ -10,3 +10,4 @@
   <button wx:if="{{showBindButton}}" class="secondary-button" bindtap="openBinding">绑定我的学员身份</button>
   <button class="plain-button home-button" bindtap="backHome">返回首页</button>
 </view>
+<ask-xiaoshu route-key="scan/index" />

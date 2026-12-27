@@ -101,6 +101,7 @@ function intentOf(question, last = "", entries = bundled) {
   if (/教学目标|自评/.test(q)) return "goals";
   if (/志工|志愿者|学习会登记/.test(q)) return "volunteer";
   if (/学习周期|学习计划|学习进度|第几期|学习安排|当前学习/.test(q)) return "cycle";
+  if (/^(你知道|你还记得)?我是谁(吗)?$/.test(q)) return "profile";
   if (/班级|哪个班|几班|哪个组|哪个小组|几组|我的小组|我在.*组|入册时间|我的资料|我的成长/.test(q)) return "profile";
   if (/活动记录|参加.*活动|活动.*(次数|几次)|活动呢/.test(q)) return "activity";
   if (/学习记录|参加.*(学习|课程)|上次.*学习|最近.*学|学习.*(次数|几次)|学了几次|学习呢|我的学习/.test(q)) return "history";
