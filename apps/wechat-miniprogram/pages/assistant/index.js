@@ -1,4 +1,5 @@
 const { request } = require("../../utils/request");
+const { classify, enrollmentReply } = require("../../utils/assistant-dialog");
 const { beginPrivateRequest, sessionToken, showPrivatePage, hidePrivatePage } = require("../../utils/page-session");
 const { topics, links, safe, intentOf, resolveAnswer, reply, publicGuide } = require("../../utils/member-assistant");
 
@@ -13,7 +14,11 @@ Page({
   onLoad() {
     this.setData({ downloads: true });
     request("/api/v1/knowledge/public", { timeout: 5000 }).then(res => {
-      if (res.success === true) this._guide = publicGuide(res.data);
+      if (res.success === true) {
+        this._guide = publicGuide(res.data);
+        const terms = res.data.terms;
+        if (Array.isArray(terms) && terms.every(t => typeof t === "string" && t.length >= 2)) this._terms = terms;
+      }
     }).catch(() => { /* The bundled public guide remains available offline. */ });
   },
 
@@ -49,6 +54,7 @@ Page({
   },
 
   onHide() {
+    this._enrollment = null;
     this._filters = null;
     this._more = null;
     this._lastIntent = "";
@@ -139,7 +145,7 @@ Page({
     if (!question) return;
     const current = beginPrivateRequest(this, "question");
     const guide = this._guide;
-    const intent = intentOf(question, this._lastIntent, guide);
+    let intent = intentOf(question, this._lastIntent, guide);
     const id = this._serial = (this._serial || 0) + 1;
     const messages = this.data.messages.slice(-14);
     messages.push({ id, question: intent === "sensitive" ? "已隐藏含敏感信息的问题" : safe(question) });
@@ -152,8 +158,15 @@ Page({
     };
     let result;
     try {
-      result = await resolveAnswer(intent, question, get, Boolean(this._token), guide, this._filters);
+      intent = await classify({ question, local: intent, last: this._lastIntent, guide,
+        terms: this._terms, signedIn: Boolean(this._token), request, options: this._enrollment?.options, current });
       if (!current()) return;
+      result = ["price", "applyCode"].includes(intent)
+        ? await enrollmentReply(question, intent, this._enrollment?.target, get)
+        : await resolveAnswer(intent, question, get, Boolean(this._token), guide, this._filters);
+      if (!current()) return;
+      this._enrollment = result.context;
+      delete result.context;
       this._filters = result.filters;
       delete result.filters;
       if (result.remaining) {
@@ -181,13 +194,33 @@ Page({
       }
       this._lastIntent = "";
       this._filters = null;
-      result = intent === "materials" ? reply("资料目录暂时无法加载，请稍后再试。") : intent === "events"
+      this._enrollment = null;
+      result = ["price", "applyCode"].includes(intent) ? reply("暂时无法核实入塾信息，请稍后重试或向拟加入的塾核实。")
+        : intent === "materials" ? reply("资料目录暂时无法加载，请稍后再试。") : intent === "events"
         ? reply("当前场次暂时无法加载。现场可用微信扫描备用签到码，或请工作人员帮助签到。", "checkin")
         : reply("暂时无法核实您的记录，请稍后再试。", "home");
     }
     if (!current()) return;
     messages[messages.length - 1] = { ...messages[messages.length - 1], ...result };
     this.setData({ messages, anchor: (intent === "directory" || result.files ? "msg" : "end") + id, follow: result.follow, busy: false });
+  },
+
+  async apply(event) {
+    const item = this.data.messages.find(r => r.id === Number(event.currentTarget.dataset.id));
+    if (!this._privateVisible || !item?.apply || this._token !== sessionToken() || this._applying) return;
+    const current = beginPrivateRequest(this, "enrollment");
+    this._applying = true;
+    try {
+      const res = await request("/api/v1/public/portal", { auth: false });
+      if (!current()) return;
+      const token = res.data?.enrollment_entry?.handoff_token;
+      if (!res.success || !res.data.enrollment_available || !token) throw new Error("inactive");
+      const target = item.target ? "&target=" + encodeURIComponent(item.target) : "";
+      wx.navigateTo({ url: "/pages/enrollment/index?token=" + encodeURIComponent(token) + target,
+        fail: () => wx.showToast({ title: "申请表打开失败，请稍后再试", icon: "none" }) });
+    } catch (_) {
+      if (current()) wx.showToast({ title: "申请入口暂不可用，请稍后再试", icon: "none" });
+    } finally { this._applying = false; }
   },
 
   open(event) {

@@ -189,7 +189,7 @@ Page({
       this.setData({ state: "error", errorMessage: "请使用工作人员提供的有效小程序码进入。" });
       return;
     }
-    this.loadForm();
+    this.loadForm(options && options.target ? decodeScene(options.target) : "");
   },
 
   request(path, options) {

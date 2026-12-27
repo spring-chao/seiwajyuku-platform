@@ -28,7 +28,8 @@ function harness(handler, token = "account-a", managed = false) {
   };
   vm.runInNewContext(read("pages/assistant/index.js"), {
     Page: value => { page = value; }, getApp: () => app, wx,
-    require: id => id.endsWith("page-session") ? session.exports : id.endsWith("member-assistant") ? assistant : { request }
+    require: id => id.endsWith("page-session") ? session.exports : id.endsWith("member-assistant") ? assistant :
+      id.endsWith("assistant-dialog") ? require("../utils/assistant-dialog") : { request }
   });
   page.setData = patch => Object.assign(page.data, patch);
   page.onShow();
@@ -36,6 +37,57 @@ function harness(handler, token = "account-a", managed = false) {
   const open = () => page.open({ currentTarget: { dataset: { id: last().id, url: "untrusted" } } });
   return { app, page, calls, links, last, open, wx };
 }
+
+test("fee, chapter follow-up, application image and new handoff never submit the transcript", async () => {
+  const entries = require("../utils/service-knowledge").map(r => ({ ...r, audience: "public" }));
+  const sent = [];
+  const h = harness((url, opts) => {
+    if (url.endsWith("/public")) return {success: true, data: {version: 1, entries, terms: ["费用", "入塾", "申请码", "条件"]}};
+    if (url.endsWith("/consult")) {
+      sent.push(opts.data);
+      return { success: true, data: {topic: opts.data.words.includes("条件") ? "eligible" : "join"} };
+    }
+    if (url.endsWith("/enrollment")) return {success: true, data: {available: true, options: [
+      {name: "示例塾", id: "example", price: "3800元/人/年", renewal: true},
+      {name: "测试塾", id: "test", price: "5200元/人/年", renewal: true}
+    ]}};
+    if (url.endsWith("/code")) return {success: true, data: {image: "YWJj", mime: "image/jpeg"}};
+    if (url.endsWith("/portal")) return {success: true, data: {enrollment_available: true, enrollment_entry: {handoff_token:"short-lived"}}};
+    assert.fail(url);
+  }, "account", true);
+  h.page.onLoad();
+  await new Promise(setImmediate);
+  await h.page.ask("入塾费用多少");
+  assert.match(h.last().text, /3800/);
+  assert.match(h.last().text, /5200/);
+  await h.page.ask("示例塾呢");
+  assert.doesNotMatch(h.last().text, /5200/);
+  await h.page.ask("发我一下申请码");
+  assert.match(h.last().image, /^data:image/);
+  assert.match(h.last().text, /示例塾/);
+  await h.page.apply({currentTarget:{dataset:{id:h.last().id}}});
+  assert.equal(h.links[0], "/pages/enrollment/index?token=short-lived&target=example");
+  assert.equal(sent.at(-1).previous, "price");
+  await h.page.ask("示例朋友想进来，有啥条件呀");
+  assert.equal(h.last().text, entries.find(row => row.id === "eligible").answer);
+  assert.doesNotMatch(JSON.stringify(sent), /示例|朋友|发我一下|short-lived/);
+  h.page.reset();
+  await h.page.ask("发我一下申请码");
+  assert.equal(h.last().target, "");
+});
+
+test("guest fee and code do not rely on the model or successful image download", async () => {
+  const h = harness(url => {
+    if (url.endsWith("/code")) throw Error("provider timeout");
+    return {available: true, options:[{name:"示例塾",id:"one",price:"2800元/人/年",renewal:true}]};
+  }, "");
+  await h.page.ask("入塾费用多少");
+  assert.match(h.last().text, /2800/);
+  await h.page.ask("发我一下申请码");
+  assert.match(h.last().text, /直接填写/);
+  assert.equal(h.last().apply, true);
+  assert.ok(h.calls.every(r => r.url.includes("/enrollment")));
+});
 
 test("managed public answers and opt-in feedback do not forward the original conversation", async () => {
   const entries = require("../utils/service-knowledge").map(r => ({ ...r, audience: "public" }));

@@ -14,6 +14,7 @@ import httpx
 
 from . import actions
 from .knowledge import conversational, lookup
+from .consult import ApplicationCode, consult
 from .dialog import NAME, Session, answer, care, label
 from .platform import CST, Notice, Platform, Uncertain, load_bindings
 from .schedules import ScheduleBook, local_time, owner_key
@@ -57,6 +58,7 @@ class Worker:
         self.knowledge_only = knowledge_only
         self.relay = relay
         self.topics = {}
+        self.dialogs = {}
         self.file_hosts = file_hosts if managed_knowledge else ()
         self.managed_knowledge = managed_knowledge
         self.bot_id, self.corp_id, self.path = bot_id, corp_id, bindings_path
@@ -83,6 +85,7 @@ class Worker:
         if re.search(r"下载|班会流程|PPT", text, re.I):
             return "请在小程序「问小塾」中输入班级、学年和第几个月，绑定学长身份后可跨班下载审核通过的资料。"
         if text in ("帮助", "菜单", "你好", "清空"):
+            self.dialogs.pop(uid, None)
             return "我是小塾。发「知识库」浏览分类，或问「学分怎么算」「入塾流程」。专职人员请发「绑定」。"
         response = self.http.get("/api/v1/knowledge/public", follow_redirects=False)
         if response.status_code != 200:
@@ -90,7 +93,7 @@ class Worker:
         catalog = response.json()["data"]
         if catalog.get("version") != 1 or not isinstance(catalog.get("entries"), list):
             return UNAVAILABLE
-        reply = lookup(text, False, catalog) or conversational(text, catalog)
+        reply = consult(self, uid, text, catalog) or lookup(text, False, catalog) or conversational(text, catalog)
         if reply and not re.search(r"(?:\d[ ()-]*){7}", reply):
             topic = re.search(r"签到|学分|入塾", text)
             if topic:
@@ -240,7 +243,10 @@ class Worker:
                     reply = await receive(self, uid, message)
                 else:
                     reply = await asyncio.to_thread(self.query, uid, text)
-                await send(frame, stream, reply, True)
+                if isinstance(reply, ApplicationCode):
+                    await send(frame, stream, str(reply), True, msg_item=reply.items)
+                else:
+                    await send(frame, stream, reply, True)
             except Exception as error:
                 LOG.warning("reply failed (%s)", type(error).__name__)
 
