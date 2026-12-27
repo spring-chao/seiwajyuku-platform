@@ -1,3 +1,4 @@
+import { countAnswer } from "./xiaoshu-count.mjs";
 // Only use the permission-filtered menu tree. Do not inspect page forms or route parameters.
 const guides = {
   dashboard: [
@@ -64,7 +65,7 @@ const normalize = q =>
     )
     .replace(/(?:在哪儿|在哪|在哪里|怎么进|呢|呀|吗|吧|啊)+$/, "");
 
-export async function answer(input, actions, current, load) {
+export async function answer(input, actions, current, load, access, previous) {
   const q = normalize(input);
   if (!q) return { text: "可以问我入塾费用、申请码，或告诉我想找哪个功能。" };
   if (
@@ -81,6 +82,8 @@ export async function answer(input, actions, current, load) {
         current?.tip ||
         "可以输入要找的功能名称，或问我入塾流程、费用和签到问题。"
     };
+  const counted = await countAnswer(input, actions, access, previous);
+  if (counted) return counted;
   const hit = actions.find(
     a => q.includes(a.title) || (a.alias && new RegExp(a.alias).test(q))
   );
