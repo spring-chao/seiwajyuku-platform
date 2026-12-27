@@ -1,0 +1,10 @@
+<button wx:if="{{!expanded}}" class="dock {{left ? 'left' : ''}}" style="top:{{top}}px" aria-label="问小塾，可拖动换位置" catchtap="expand" bindtouchstart="startDrag" catchtouchmove="drag">
+  <view class="buddy" aria-hidden="true"><view class="visor"><view></view><view></view></view><view class="spark">✦</view></view>
+  <text>问小塾</text>
+</button>
+<block wx:else>
+  <view class="veil" catchtap="collapse" catchtouchmove="noop"></view>
+  <view class="sheet" aria-role="dialog" aria-label="问小塾">
+    <include src="../../pages/assistant/index.wxml" />
+  </view>
+</block>

@@ -8,3 +8,4 @@
     <view class="section-card"><view class="section-title">数据口径与待完善</view><view class="muted">在册人数为当前状态；新增、续费和活动为所选月份的事实。未授权或未接入的数据以“—”或说明展示。</view><view class="muted">缺少入塾日期 {{snapshot.data_quality.missing_join_date_count}} 人 · 未排期班级 {{snapshot.data_quality.unscheduled_class_count}} 个</view><view wx:for="{{snapshot.data_quality.notes}}" wx:key="*this" class="muted">{{item}}</view></view>
   </block>
 </view>
+<ask-xiaoshu route-key="operations/dashboard" />

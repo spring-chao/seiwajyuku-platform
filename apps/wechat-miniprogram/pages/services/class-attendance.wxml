@@ -30,3 +30,4 @@
     <view class="muted">更新于 {{updatedLabel}}</view>
   </view>
 </view>
+<ask-xiaoshu route-key="services/class-attendance" />

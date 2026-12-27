@@ -17,3 +17,4 @@
   </view>
   <view class="privacy-copy">绑定成功后，微信身份只作为登录凭证；平台记录始终归属于统一人员身份。您不需要选择塾或身份类型。</view>
 </view>
+<ask-xiaoshu route-key="identity/bind" />

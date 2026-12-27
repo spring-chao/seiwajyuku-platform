@@ -1,11 +1,24 @@
-<view class="assistant">
+<view class="assistant {{scene ? 'embedded' : ''}}">
   <view class="topbar">
-    <view class="brand"><view class="avatar" aria-hidden="true"><view></view><view></view></view>小塾</view>
+    <view class="brand"><view class="avatar" aria-hidden="true"><view></view><view></view></view>小塾<text wx:if="{{scene}}" class="context"> · {{scene.title}}</text></view>
+    <view class="tools">
     <button wx:if="{{messages.length}}" class="reset" bindtap="reset">清空对话</button>
-    <button wx:else class="reset" bindtap="choose" data-question="服务指南">服务指南 ›</button>
+    <button wx:elif="{{!scene}}" class="reset" bindtap="choose" data-question="服务指南">服务指南 ›</button>
+    <button wx:if="{{scene}}" class="close" bindtap="collapse" aria-label="收起问小塾">收起</button>
+    </view>
   </view>
   <scroll-view class="conversation" scroll-y scroll-into-view="{{anchor}}" scroll-with-animation>
-    <view class="welcome" wx:if="{{!messages.length}}">
+    <view wx:if="{{scene && !messages.length}}" class="welcome">
+      <view class="kicker">当前页面 · {{scene.title}}</view>
+      <view class="heading">有什么可以帮您？</view>
+      <view class="examples">
+        <button wx:for="{{scene.prompts}}" wx:key="*this" class="example" data-question="{{item}}" bindtap="choose">
+          <text>{{item}}</text><text class="arrow" aria-hidden="true">›</text>
+        </button>
+      </view>
+      <button class="directory" data-question="服务指南" bindtap="choose">查看全部服务 ›</button>
+    </view>
+    <view class="welcome" wx:elif="{{!messages.length}}">
       <view class="kicker">江南塾 · 学长服务</view>
       <view class="heading">学长好，今天想问什么？</view>
       <view class="summary">我可以帮您找签到入口、查询本人学分，<text>也能和您一起回顾最近的学习。</text></view>
@@ -56,6 +69,6 @@
       <input class="question" placeholder="输入您的问题" placeholder-class="placeholder" value="{{draft}}" maxlength="120" confirm-type="send" cursor-spacing="20" bindinput="edit" bindconfirm="send" disabled="{{busy}}" />
       <button class="send" disabled="{{busy || !draft}}" bindtap="send">发送</button>
     </view>
-    <view class="privacy">通用问答仅用服务词辅助识别 · 请勿输入个人信息</view>
+    <view class="privacy">离开页面清空对话 · 请勿输入个人信息</view>
   </view>
 </view>

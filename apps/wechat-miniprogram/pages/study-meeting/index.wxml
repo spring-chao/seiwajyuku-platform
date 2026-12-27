@@ -73,3 +73,4 @@
     </view>
   </block>
 </view>
+<ask-xiaoshu route-key="study-meeting/index" />

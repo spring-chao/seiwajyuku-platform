@@ -39,3 +39,4 @@
   <button wx:if="{{records.length && hasMore}}" class="plain-button" loading="{{loading}}" disabled="{{loading}}" bindtap="loadMore">{{errorMessage ? '重试加载' : '加载更多'}}</button>
   <view wx:if="{{records.length && !hasMore && !sessionMissing && !refreshRequired}}" class="end-copy">已显示全部 {{total}} 条记录</view>
 </view>
+<ask-xiaoshu route-key="history/index" />

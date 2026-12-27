@@ -26,10 +26,10 @@ function harness(handler, token = "account-a", managed = false) {
     if (url === "/api/v1/wechat/me" && handler !== null) return { data: me };
     return { data: await handler(url) };
   };
-  vm.runInNewContext(read("pages/assistant/index.js"), {
-    Page: value => { page = value; }, getApp: () => app, wx,
+  vm.runInNewContext(read("utils/assistant-controller.js"), {
+    module: { set exports(value) { page = value; } }, getApp: () => app, wx,
     require: id => id.endsWith("page-session") ? session.exports : id.endsWith("member-assistant") ? assistant :
-      id.endsWith("assistant-dialog") ? require("../utils/assistant-dialog") : { request }
+      id.endsWith("assistant-scene") ? require("../utils/assistant-scene") : id.endsWith("assistant-dialog") ? require("../utils/assistant-dialog") : { request }
   });
   page.setData = patch => Object.assign(page.data, patch);
   page.onShow();

@@ -4,3 +4,4 @@
   <view wx:if="{{loading}}" class="state-card">正在加载…</view><view wx:if="{{errorMessage}}" class="state-card error">{{errorMessage}}</view><view wx:if="{{!loading && !errorMessage && !needsAuthorization && !records.length}}" class="section-card">本月暂无活动。</view>
   <view wx:for="{{records}}" wx:key="id" class="section-card" data-id="{{item.id}}" bindtap="open"><view class="section-title">{{item.title}}</view><view>{{item.event_date}} · {{item.org_name}}</view><view class="muted">{{item.status === 'CONFIRMED' ? '已确认' : item.status === 'CANCELLED' ? '已取消' : '草稿'}} · {{item.session_count || 1}} 个场次</view><view class="go-copy">查看与管理 ›</view></view><button wx:if="{{hasMore}}" class="plain-button" disabled="{{loading}}" bindtap="loadMore">加载更多活动</button>
 </view>
+<ask-xiaoshu route-key="operations/activities" />

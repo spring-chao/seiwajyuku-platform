@@ -43,3 +43,4 @@
   <view wx:else class="document-empty">请从入塾申请页点击守则链接，查看对应塾的完整说明。</view>
   <view class="document-footer"><button class="return-button" bindtap="returnToForm">返回申请页</button><view class="detail-hint">阅读完成后，请在申请页自行勾选确认</view></view>
 </view>
+<ask-xiaoshu route-key="enrollment/rules" />

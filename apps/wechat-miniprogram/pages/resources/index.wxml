@@ -53,3 +53,4 @@
     <view wx:if="{{(view === 'month' && blocks.length) || (view === 'committee' && baidu)}}" class="muted qr-help">点击二维码可放大。保存后可在微信中识别。</view>
   </view>
 </view>
+<ask-xiaoshu route-key="resources/index" />

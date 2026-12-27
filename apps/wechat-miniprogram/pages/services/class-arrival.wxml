@@ -21,3 +21,4 @@
   </view>
   <button class="plain-button" disabled="{{loading || confirming}}" bindtap="refresh">刷新名单</button>
 </view>
+<ask-xiaoshu route-key="services/class-arrival" />

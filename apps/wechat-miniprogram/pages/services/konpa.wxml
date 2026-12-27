@@ -59,3 +59,4 @@
   <view wx:if="{{busy}}" class="konpa-notice">正在处理…</view>
   <view wx:if="{{error}}" class="konpa-notice konpa-error">{{error}}</view>
 </view>
+<ask-xiaoshu route-key="services/konpa" />

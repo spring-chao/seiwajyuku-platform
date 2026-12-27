@@ -19,3 +19,4 @@
   <view wx:if="{{!hasMore && entries.length}}" class="learning-copy">已显示全部记录</view>
   <button wx:if="{{errorMessage && !entries.length}}" class="plain-button" bindtap="openBinding">检查学员绑定</button>
 </view>
+<ask-xiaoshu route-key="credits/index" />

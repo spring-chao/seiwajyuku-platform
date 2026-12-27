@@ -13,3 +13,4 @@
     <view class="muted">续费状态：{{item.renewal.status_label || '当前无权查看'}}</view>
   </view>
 </view>
+<ask-xiaoshu route-key="operations/member-search" />
