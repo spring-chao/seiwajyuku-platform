@@ -11,8 +11,37 @@ if _catalog["version"] != 1:
 
 
 def normalize(text):
-    return re.sub(r"^(?:小塾)?(?:请问一下|请问|我想问一下|请教一下|我想知道)?", "",
-                  re.sub(r"[\s，。？！?!：:,.]", "", text))
+    q = re.sub(r"[\s，。？！?!：:,.]", "", text)
+    return re.sub(r"^(?:小塾|你好|您好|请问一下|请问|我想问一下|请教一下|我想知道|麻烦你|帮我看看|能告诉我|想了解一下)+",
+                  "", q).rstrip("啊呀嘛呢")
+
+
+def conversational(text, catalog):
+    """Match only reviewed public wording. Close alternatives are offered, never combined."""
+    if len(text) > 120 or SENSITIVE.search(text) or re.search(r"记录明细|我的学分|我的班级|查人|学长的|名单|续费情况", text):
+        return None
+    def tokens(s):
+        s = re.sub(r"能不能|可不可以|一下|怎么|哪里|如何|我|你|请|到底|这个|可以|需要|的|了|吗", "", normalize(s))
+        return {s[i:i+2] for i in range(len(s)-1)}
+    query = tokens(text)
+    ranked = []
+    for row in catalog["entries"]:
+        if row["audience"] != "public":
+            continue
+        best = 0
+        for phrase in (row["question"], *row["aliases"]):
+            words = tokens(phrase)
+            same = len(query & words)
+            if same >= 2:
+                best = max(best, 2 * same / (len(query) + len(words)))
+        if best >= .48:
+            ranked.append((best, row))
+    ranked.sort(key=lambda v: -v[0])
+    if ranked and ranked[0][0] >= .70 and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= .13):
+        row = ranked[0][1]
+        return f'{row["answer"]}\n来源 · {row["source"]}'
+    if ranked:
+        return "你想了解哪一项？\n" + "\n".join(row["question"] for _, row in ranked[:3])
 
 
 def lookup(text, can_manage, catalog=None):

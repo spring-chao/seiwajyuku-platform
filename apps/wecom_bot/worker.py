@@ -13,7 +13,7 @@ from uuid import uuid4
 import httpx
 
 from . import actions
-from .knowledge import lookup
+from .knowledge import conversational, lookup
 from .dialog import NAME, Session, answer, care, label
 from .platform import CST, Notice, Platform, Uncertain, load_bindings
 from .schedules import ScheduleBook, local_time, owner_key
@@ -52,7 +52,11 @@ def local_intent(model, text):
 
 class Worker:
     def __init__(self, bot_id, corp_id, bindings_path, client_id, secret, http, classifier=None,
-                 *, action_secret="", book=None, push=False, clock=None, managed_knowledge=False, file_hosts=()):
+                 *, action_secret="", book=None, push=False, clock=None, managed_knowledge=False, file_hosts=(),
+                 knowledge_only=False, relay=None):
+        self.knowledge_only = knowledge_only
+        self.relay = relay
+        self.topics = {}
         self.file_hosts = file_hosts if managed_knowledge else ()
         self.managed_knowledge = managed_knowledge
         self.bot_id, self.corp_id, self.path = bot_id, corp_id, bindings_path
@@ -64,10 +68,48 @@ class Worker:
         self.seen = OrderedDict()
         self.locks = [asyncio.Lock() for _ in range(32)]
 
+    def public_answer(self, text, uid):
+        previous, until = self.topics.pop(uid, ("", 0))
+        if until > monotonic():
+            follow = re.sub(r"^(那|如果|要是)|[呢？?呀啊。]", "", text)
+            if previous == "签到" and re.fullmatch(r"(失败|没成功|没签上|漏签)(怎么办|咋办)?", follow):
+                text = "签到失败怎么办"
+            elif previous == "学分" and re.fullmatch(r"(没到账|没加上|没记上)(怎么办|咋办)?", follow):
+                text = "学分没到账怎么办"
+            elif previous == "入塾" and re.fullmatch(r"(需要|要)?(准备|带)(什么|啥|哪些)(资料|材料)?", follow):
+                text = "入塾需要准备哪些资料"
+        if re.search(r"查号|号码|查电话|手机号|的电话|联系方式|确认查号", text):
+            return "完整号码仅供已核验身份的在岗专职人员私聊查询。"
+        if re.search(r"下载|班会流程|PPT", text, re.I):
+            return "请在小程序「问小塾」中输入班级、学年和第几个月，绑定学长身份后可跨班下载审核通过的资料。"
+        if text in ("帮助", "菜单", "你好", "清空"):
+            return "我是小塾。发「知识库」浏览分类，或问「学分怎么算」「入塾流程」。专职人员请发「绑定」。"
+        response = self.http.get("/api/v1/knowledge/public", follow_redirects=False)
+        if response.status_code != 200:
+            return "暂时无法读取最新知识库，请稍后再试。"
+        catalog = response.json()["data"]
+        if catalog.get("version") != 1 or not isinstance(catalog.get("entries"), list):
+            return UNAVAILABLE
+        reply = lookup(text, False, catalog) or conversational(text, catalog)
+        if reply and not re.search(r"(?:\d[ ()-]*){7}", reply):
+            topic = re.search(r"签到|学分|入塾", text)
+            if topic:
+                if len(self.topics) >= 2048:
+                    self.topics.pop(next(iter(self.topics)))
+                self.topics[uid] = (topic[0], monotonic() + 600)
+            return reply
+        return "暂未找到相关公开指南。可发送「知识库」查看分类。"
+
     def query(self, uid, text):
         try:
-            users = load_bindings(self.path, self.bot_id, self.corp_id)
+            if self.knowledge_only and self.relay:
+                answer_text = self.relay.answer(uid, text.strip())
+                if answer_text is not None:
+                    return answer_text
+            users = load_bindings(self.path, self.bot_id, self.corp_id) if self.path else {}
             binding = users.get(uid)
+            if self.knowledge_only and not binding:
+                return self.public_answer(text.strip(), uid)
             cached = self.sessions.get(uid)
             if not binding or text.strip() == "清空":
                 self.sessions.pop(uid, None)
@@ -110,6 +152,8 @@ class Worker:
                     push=self.push, check_binding=check_binding,
                 )
             if reply is None:
+                if self.knowledge_only:
+                    return self.public_answer(text.strip(), uid)
                 previous_member = session.member
                 reply = answer(api, session, text, self.classifier)
                 if session.pending and session.member != previous_member:
@@ -164,13 +208,13 @@ class Worker:
         body = frame.get("body")
         if not isinstance(body, dict) or body.get("chattype") != "single":
             return
-        is_file = body.get("msgtype") == "file" and self.file_hosts
+        is_file = body.get("msgtype") == "file" and (self.file_hosts or self.knowledge_only)
         if not is_file and body.get("msgtype") != "text":
             return
         sender, message = body.get("from"), body.get("file" if is_file else "text")
         if not isinstance(sender, dict) or not isinstance(message, dict):
             return
-        if body.get("aibotid") != self.bot_id or sender.get("corpid", self.corp_id) != self.corp_id:
+        if body.get("aibotid") != self.bot_id or (self.corp_id and sender.get("corpid", self.corp_id) != self.corp_id):
             return
         uid, mid = sender.get("userid"), body.get("msgid")
         text = "file" if is_file else message.get("content")
@@ -189,7 +233,9 @@ class Worker:
         async with self.locks[hash(uid) % len(self.locks)]:
             try:
                 await send(frame, stream, "正在核对…", False)
-                if is_file:
+                if is_file and not self.file_hosts:
+                    reply = "企微文件归档尚未开通。请在运营后台的知识库管理中心上传资料。"
+                elif is_file:
                     from .files import receive
                     reply = await receive(self, uid, message)
                 else:
@@ -224,15 +270,22 @@ async def main():
         raise SystemExit("企微试点未启用")
     from aibot import WSClient, WSClientOptions
 
-    bot_id, corp_id = required("WECOM_BOT_ID"), required("WECOM_CORP_ID")
+    bot_id = required("WECOM_BOT_ID")
+    knowledge_only = os.getenv("WECOM_KNOWLEDGE_ONLY") == "true"
+    public_only = knowledge_only and not os.getenv("WECOM_BINDINGS_FILE")
+    corp_id = "" if public_only else required("WECOM_CORP_ID")
     base = httpx.URL(required("WECOM_PLATFORM_URL"))
     if base.scheme != "https" or not base.host or base.userinfo or base.query or base.fragment:
         raise SystemExit("运营平台需使用可信 HTTPS 地址")
-    path = Path(required("WECOM_BINDINGS_FILE"))
+    path = None if public_only else Path(required("WECOM_BINDINGS_FILE"))
     try:
-        load_bindings(path, bot_id, corp_id)
+        if path:
+            load_bindings(path, bot_id, corp_id)
     except Exception:
         raise SystemExit("绑定文件不可用，请核对企业、机器人及人员绑定。") from None
+    if knowledge_only and (os.getenv("WECOM_ACTIONS_ENABLED") == "true" or
+                           os.getenv("WECOM_PUSH_ENABLED") == "true" or os.getenv("WECOM_SCHEDULE_FILE")):
+        raise SystemExit("知识问答模式不允许办理、推送或订阅")
     model = os.getenv("WECOM_LOCAL_MODEL")
     action_secret = required("WECOM_ACTION_SECRET") if os.getenv("WECOM_ACTIONS_ENABLED") == "true" else ""
     push = os.getenv("WECOM_PUSH_ENABLED") == "true"
@@ -249,12 +302,18 @@ async def main():
         max_reconnect_attempts=-1,
     ))
     with httpx.Client(base_url=base, trust_env=False, timeout=10) as http:
+        relay = None
+        if knowledge_only and os.getenv("WECOM_SIGNING_KEY"):
+            from .staff import StaffRelay
+            relay = StaffRelay(os.environ.pop("WECOM_SIGNING_KEY"), bot_id, http)
         worker = Worker(
-            bot_id, corp_id, path, required("AGENT_CLIENT_ID"), required("AGENT_CLIENT_SECRET"),
+            bot_id, corp_id, path, "" if knowledge_only else required("AGENT_CLIENT_ID"),
+            "" if knowledge_only else required("AGENT_CLIENT_SECRET"),
             http, (lambda text: local_intent(model, text)) if model else None,
             action_secret=action_secret, book=book, push=push,
-            managed_knowledge=os.getenv("WECOM_KNOWLEDGE_ENABLED") == "true",
-            file_hosts=tuple(h.strip().lower() for h in os.getenv("WECOM_KNOWLEDGE_FILE_HOSTS", "").split(",") if h.strip()),
+            knowledge_only=knowledge_only, relay=relay,
+            managed_knowledge=knowledge_only or os.getenv("WECOM_KNOWLEDGE_ENABLED") == "true",
+            file_hosts=() if public_only else tuple(h.strip().lower() for h in os.getenv("WECOM_KNOWLEDGE_FILE_HOSTS", "").split(",") if h.strip()),
         )
         ready = asyncio.Event()
 
@@ -275,6 +334,7 @@ async def main():
         @client.on("disconnected")
         def on_disconnect(*args):
             ready.clear()
+            LOG.info("WeCom disconnected")
 
         try:
             await client.connect()

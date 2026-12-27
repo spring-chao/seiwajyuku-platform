@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.auth import bearer, current_user, require_permission
 from app.api.wechat import _session_token
-from app.core.settings import get_settings
 from app.db import execute, fetch_all, transaction
 from app.services.audit import write_audit
 from app.services.iam import accessible_org_ids
@@ -144,7 +143,7 @@ def center(response: Response, user=Depends(require_permission("knowledge:edit")
     questions = fetch_all("SELECT feedback_id,channel,question,created_at FROM knowledge_feedback "
                           "WHERE resolved_by IS NULL ORDER BY created_at DESC LIMIT 200")
     return envelope(response, dict(items=rows, feedback=questions, categories=CATEGORIES,
-                                   admin_only=get_settings().is_production,
+                                   admin_only=False,
                                    user_id=user["id"], can_review=can_review))
 
 

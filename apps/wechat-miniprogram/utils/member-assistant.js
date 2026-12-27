@@ -17,7 +17,8 @@ function publicGuide(data) {
       && (!r.link || Object.prototype.hasOwnProperty.call(links, r.link)))) return rows;
 }
 const normalize = text => text.replace(/[\s，。？！?!：:,.]/g, "")
-  .replace(/^(?:小塾)?(?:请问一下|请问|我想问一下|请教一下|我想知道)?/, "");
+  .replace(/^(?:小塾|你好|您好|请问一下|请问|我想问一下|请教一下|我想知道|麻烦你|帮我看看|能告诉我|想了解一下)+/, "")
+  .replace(/[啊呀嘛呢]+$/, "");
 
 function searchGuide(question, entries = bundled) {
   const query = normalize(question);
@@ -67,6 +68,9 @@ const general = () => reply("我还不能准确回答这个问题。可以换个
 function intentOf(question, last = "", entries = bundled) {
   const q = question.replace(/[\s。？！?，,！]/g, "");
   if (sensitive.test(question)) return "sensitive";
+  if (last === "materials" && /^(那|换成|再来|再给我|还有)?(第?[0-9一二两三四五六七八九十]+个?月|小组学习会|班会|流程|课件|讲义|pptx?)(呢|的呢|吧)?$/i.test(q)) return "materials";
+  if (["checkin", "receipt"].includes(last) && /^(那|要是|如果)?(失败|没成功|没签上|漏签)(了|怎么办|呢)*$/.test(q)) return "rescue";
+  if (last === "join" && /^(那)?(要|需要)?(准备|带)(什么|啥|哪些)(材料|资料)?(呢)?$/.test(q)) return "joinMaterials";
   if (!/班组委|运营|内部|通讯录|名单|学分|记录|手机|他人|代签/.test(q)
       && (/pptx?|资料下载|下载.*(流程|课件|讲义|学习资料)|(?:班会|小组学习会|小组会).*(流程|课件|资料|讲义|下载)|下载.*(?:班会|小组学习会|小组会)/i.test(q))) return "materials";
   const match = searchGuide(question, entries);
@@ -132,23 +136,28 @@ function studyNumber(value) {
   return "〇一二三四五六七八九十".indexOf(value);
 }
 
-async function findMaterials(question, get) {
+async function findMaterials(question, get, previous) {
   const q = question.replace(/\s/g, "");
   const month = q.match(/第?([0-9一二两三四五六七八九十]+)个?月/);
   const year = q.match(/第?([0-9一二两三四五六七八九十]+)学年/);
-  const m = month && studyNumber(month[1]), y = year && studyNumber(year[1]);
+  const context = previous && /^(那|换成|再来|再给我|还有)|呢[？?。]*$|^(pptx?|课件|讲义|流程)$/i.test(q) ? previous : {};
+  const m = month ? studyNumber(month[1]) : context.m, y = year ? studyNumber(year[1]) : context.y;
   if ((month && !(m >= 1 && m <= 12)) || (year && !(y >= 1 && y <= 3))) {
     return reply("请按学习进度填写第 1 至 3 学年、第 1 至 12 个月。");
   }
   const rows = await get("/api/v1/knowledge/materials", true);
   const kinds = ["流程", "讲义"].filter(kind => q.includes(kind));
   if (/ppt|课件/i.test(q)) kinds.push("PPT");
-  const group = /小组学习会|小组会/.test(q), meeting = q.includes("班会");
+  if (!kinds.length && context.kinds && !q.includes("资料")) kinds.push(...context.kinds);
+  let group = /小组学习会|小组会/.test(q), meeting = q.includes("班会");
+  if (!group && !meeting && context.kinds) ({group, meeting} = context);
   const own = /本班|我们班|我的班/.test(q);
   const names = new Set(rows.map(row => row.class_name).filter(Boolean));
   const named = [...names].filter(name => q.includes(name)).sort((a,b) => b.length - a.length)[0];
-  const className = own ? (await get("/api/v1/wechat/me", true)).member.class_name : named;
-  const specified = own || Boolean(named) || /班/.test(q.replace(/班会|班级|跨班|全班|各班|不限班/g, ""));
+  const explicit = own || Boolean(named) || /班/.test(q.replace(/班会|班级|跨班|全班|各班|不限班/g, ""));
+  const className = own ? (await get("/api/v1/wechat/me", true)).member.class_name : explicit ? named : context.className;
+  const specified = explicit || context.specified;
+  const filters = { className, specified, m, y, group, meeting, kinds };
   const matches = [];
   for (const row of rows) {
     if (!/^doc[a-f0-9]{29}$/.test(row.file_id) || !["pptx","docx","pdf"].includes(row.ext)) continue;
@@ -161,15 +170,15 @@ async function findMaterials(question, get) {
       " · " + row.ext.toUpperCase() + " · " + Math.ceil(row.byte_size / 1024) + " KB";
     matches.push({ id: row.file_id, ext: row.ext, label, common: !row.class_name });
   }
-  if (!matches.length) return reply("暂未找到已发布的资料。请核对班级全名、学年和学习月份，或联系运营人员补充。", "", ["班会资料下载", "小组学习会资料下载"], "学习资料");
+  if (!matches.length) return { ...reply("暂未找到已发布的资料。请核对班级全名、学年和学习月份，或联系运营人员补充。", "", ["班会资料下载", "小组学习会资料下载"], "学习资料"), filters };
   if (specified) matches.sort((a,b) => Number(a.common) - Number(b.common));
   const hint = specified && matches[0].common ? "该班暂无匹配的专用资料，以下为通用版。" : "";
   return { ...reply(hint + "找到 " + matches.length + " 份资料。点按下载并打开，可通过右上角菜单保存或转发。", "", [], "学习资料"),
-    files: matches.slice(0, 5), more: matches.length > 5, remaining: matches.slice(5) };
+    filters, files: matches.slice(0, 5), more: matches.length > 5, remaining: matches.slice(5) };
 }
 
-async function resolveAnswer(intent, question, get, signedIn, entries = bundled) {
-  if (intent === "materials") return signedIn ? findMaterials(question, get) : bind();
+async function resolveAnswer(intent, question, get, signedIn, entries = bundled, filters) {
+  if (intent === "materials") return signedIn ? findMaterials(question, get, filters) : bind();
   if (intent === "directory") return searchGuide(question, entries);
   const faq = guide(intent, signedIn, entries);
   if (faq) return faq;

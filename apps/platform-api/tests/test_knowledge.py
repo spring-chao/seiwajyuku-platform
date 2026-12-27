@@ -30,24 +30,87 @@ def actors():
     return client, headers(editor), headers(admin)
 
 
-def test_production_exposes_authenticated_management_only(actors, monkeypatch):
-    from types import SimpleNamespace
-
+def test_production_separates_public_operator_and_bound_member_channels(actors, monkeypatch):
+    monkeypatch.setenv("WECHAT_MEMBER_BINDING_ENABLED", "true")
     _, editor, reviewer = actors
     production = FastAPI()
     register_knowledge(production, "production")
-    monkeypatch.setattr(knowledge, "get_settings", lambda: SimpleNamespace(is_production=True))
     with TestClient(production, base_url="http://testserver" + BASE + "/") as client:
         for route in ("center", "files", "material-classes"):
             assert client.get(route).status_code == 401
             assert client.get(route, headers=editor).status_code == 200
-        assert client.get("center", headers=reviewer).json()["data"]["admin_only"] is True
+        assert client.get("center", headers=reviewer).json()["data"]["admin_only"] is False
         assert client.post("files").status_code == 401
         assert client.put("draft/new", json=draft()).status_code == 401
-        for route in ("public", "operator", "materials", "materials/any"):
-            assert client.get(route, headers=reviewer).status_code == 404
+        public = client.get("public").json()["data"]["entries"]
+        assert public and all(row["audience"] == "public" for row in public)
+        assert all("author_id" not in row and "file_id" not in row for row in public)
+        assert client.get("operator", headers=editor).status_code == 200
+        for route in ("operator", "materials", "materials/any"):
+            assert client.get(route).status_code == 401
+        assert client.get("materials", headers=reviewer).status_code == 401
         for route in ("feedback/operator", "feedback/member"):
-            assert client.post(route, headers=reviewer).status_code == 404
+            assert client.post(route, json={"question": "学习资料怎样查找"}).status_code == 401
+
+
+def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
+    from test_staff_mobile_operations_v1 import _seed_staff_mobile_v1, _wechat_context
+    from unittest.mock import patch
+    from time import time_ns
+    import json
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from app.db import execute, transaction
+    from app.api.wecom_contact import TRUST
+    f = _seed_staff_mobile_v1()
+    key = Ed25519PrivateKey.generate()
+    subject = uuid4().hex * 2
+    with transaction() as c:
+        execute(c, "INSERT INTO wecom_bindings(subject_hash,public_key,last_request) VALUES (?,?,0)",
+                (TRUST, key.public_key().public_bytes_raw().hex()))
+        execute(c, "UPDATE employee_authorization_grants SET status='REVOKED' WHERE employment_id=?",
+                (f["employment_id"],))
+    prefix = "/api/v1/wecom/staff/"
+    with _wechat_context(), patch("app.services.wechat_identity.exchange_wechat_code",
+            return_value={"appid": "staff-mobile-v1-test-app", "openid": uuid4().hex}), patch(
+            "app.services.wechat_identity.verify_wechat_phone_ownership", return_value=True), TestClient(app) as client:
+        def send(action, *, other=False, stamp=None, **extra):
+            data = dict(subject=subject, action=action, stamp=stamp or time_ns() // 1000, **extra)
+            raw = "wecom-staff-v1:" + json.dumps(data, sort_keys=True, separators=(",", ":"))
+            sig = (Ed25519PrivateKey.generate() if other else key).sign(raw.encode()).hex()
+            return client.post(prefix+"relay", json=data, headers={"X-Wecom-Signature": sig})
+        def change(action, **extra):
+            return client.post(prefix+"binding", headers=staff, json=dict(action=action, **extra))
+        assert send("pair", other=True).status_code == 401
+        stamp = time_ns() // 1000
+        code = send("pair", stamp=stamp).json()["data"]["code"]
+        assert send("pair", stamp=stamp).status_code == 409
+        name = fetch_one("SELECT name FROM members WHERE id=?", (f["focal_member_id"],))["name"]
+        assert send("contact", name=name).json()["data"]["state"] == "unbound"
+        assert client.post(prefix+"binding", json={"action":"bind","code":code}).status_code == 401
+        bind = client.post("/api/v1/wechat/person-bindings/verify", json={
+            "wx_login_code":"mock", "name":f["staff_name"], "phone":f["staff_phone"], "phone_verification":"mock"})
+        staff = {"Authorization": "Bearer " + bind.json()["data"]["access_token"]}
+        assert change("bind", code=code).status_code == 200
+        assert change("bind", code=code).status_code == 409
+        res = send("contact", name=name)
+        assert res.json()["data"]["phone"] == f["focal_phone"]
+        assert "no-store" in res.headers["cache-control"]
+        outside = fetch_one("SELECT name FROM members WHERE id=?", (f["outside_member_id"],))["name"]
+        assert send("contact", name=outside).json()["data"]["state"] == "found"
+        with transaction() as c:
+            execute(c, "UPDATE members SET name=? WHERE id=?", (name, f["outside_member_id"]))
+        choices = send("contact", name=name).json()["data"]
+        assert len(choices["choices"]) == 2 and "phone" not in choices
+        assert "phone" not in send("contact", name=name, pick=1).text
+        assert send("contact", name=name, pick=1, selection=choices["selection"]).json()["data"]["state"] == "found"
+        assert change("unlink").status_code == 200
+        assert change("bind", code=code).status_code == 409
+        assert change("bind", code=send("pair").json()["data"]["code"]).status_code == 200
+        with transaction() as c:
+            execute(c, "UPDATE operations_employments SET employment_status='ENDED' WHERE id=?", (f["employment_id"],))
+        assert send("contact", name=name).json()["data"]["state"] == "unbound"
+        assert fetch_one("SELECT id FROM audit_logs WHERE action='wecom.contact' AND result='SUCCESS' AND actor_user_id=?",
+                         (f["user_id"],))
 
 
 def draft():
