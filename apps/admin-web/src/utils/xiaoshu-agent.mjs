@@ -1,3 +1,4 @@
+import { birthdayAnswer } from "./xiaoshu-birthday.mjs";
 import { answer } from "./xiaoshu.mjs";
 import { metricAnswer } from "./xiaoshu-metrics.mjs";
 import { memoryIntent, memoryAnswer } from "./xiaoshu-memory.mjs";
@@ -45,10 +46,13 @@ export async function respond(
   { actions, current, load, access, tools, previous }
 ) {
   const sensitive =
-    /电话|姓名|名单|手机|验证码|联系方式|密码|身份证|@|https?:|(?:\d[- ()]*){7}/i.test(
+    /电话|姓名|手机|验证码|联系方式|密码|身份证|@|https?:|(?:\d[- ()]*){7}/i.test(
       input
     );
-  if (sensitive)
+  const birthdayList =
+    /生日|寿星/.test(input) ||
+    (previous?.birthdayContext && input === "查看名单");
+  if (sensitive || (input.includes("名单") && !birthdayList))
     return {
       text: "请在业务页面核对个人资料。没有联网检索，也没有保存这条消息。"
     };
@@ -65,10 +69,17 @@ export async function respond(
       };
     }
   }
+  const birthday = await birthdayAnswer(
+    input,
+    tools,
+    previous?.birthdayContext
+  );
+  if (birthday) return birthday;
   if (tools && /^运营统计[？?]?$/.test(input))
     return {
       text: "可以按业务口径分别查询，未指定月份时，续费默认今年，活动和新增默认本月。",
       follow: [
+        ...(tools.can("plans:read") ? ["今天生日有哪些"] : []),
         "本月续费率",
         "本月活动签到率",
         "班会出勤率",

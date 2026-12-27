@@ -101,7 +101,7 @@ export async function memoryAnswer(input, memory, catalog) {
     return done(
       "已记住常用组织「" +
         org.label +
-        "」。未指定范围时，查学员人数、续费和出勤优先使用它。说“当前授权范围在册多少人”可查看全部授权范围。"
+        "」。未指定范围时，查生日、学员人数、续费和出勤优先使用它。说“当前授权范围在册多少人”可查看全部授权范围。"
     );
   }
   if (style && !/组织|分中心|指导团|班级|小组|塾/.test(command)) {
