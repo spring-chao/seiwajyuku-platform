@@ -15,6 +15,7 @@ import { searchPublic } from "@/utils/xiaoshu-web.mjs";
 import { chinaDate } from "@/utils/business-date";
 import { getCreditLedgerOverview } from "@/api/learning-credits";
 import {
+  getOperationsSnapshot,
   getAttendanceActivityRows,
   getRenewalOverview
 } from "@/api/seiwajyuku";
@@ -43,6 +44,8 @@ const current = computed(() => actions.value.find(a => a.path === route.path));
 const suggestions = computed(() => {
   const related = actions.value.filter(a => a.path !== route.path && a.tip);
   const local = current.value?.tip ? ["这页怎么用？"] : [];
+  if (signed.value && user.permissions.includes("plans:read"))
+    local.push("今天生日有哪些");
   if (current.value?.path === "/operations/members") {
     return [
       ...local,
@@ -70,6 +73,13 @@ type Turn = {
     excerpt: string;
   }>;
   more?: string;
+  birthdayContext?: {
+    when: string;
+    id?: string;
+    all: boolean;
+    page: number;
+    countOnly: boolean;
+  };
   countContext?: { id: string | null; status: string };
   question: string;
   text: string;
@@ -284,6 +294,19 @@ async function ask(value: string) {
               { data, timeout: 21000 }
             );
             return res.data.answer;
+          },
+          async birthdays(year: number, month: number) {
+            if (ticket !== epoch) throw Error();
+            const { success, data } = await getOperationsSnapshot({
+              year,
+              month,
+              birthday_month: month
+            });
+            if (!success || ticket !== epoch) throw Error();
+            return {
+              period: data.period,
+              birthday_members: data.birthday_members
+            };
           },
           async brief(year: number, month: number) {
             if (ticket !== epoch) throw Error();
