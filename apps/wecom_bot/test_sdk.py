@@ -18,6 +18,43 @@ from .worker import SafeLogger, Worker, main
 
 
 class WeComSmokeTest(IsolatedAsyncioTestCase):
+    async def test_price_to_application_code_in_private_stream(self):
+        import base64
+        from .staff import StaffRelay
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        model, received = [], []
+        def api(req):
+            if req.url.path.endswith("/public"):
+                data = {"version":1,"entries":[],"terms":["入塾","费用","申请码"]}
+            elif req.url.path.endswith("/consult"):
+                body = json.loads(req.content)
+                raw = "wecom-staff-v1:" + json.dumps(body, sort_keys=True, separators=(",", ":"))
+                key.public_key().verify(bytes.fromhex(req.headers["X-Wecom-Signature"]),raw.encode())
+                model.append(body)
+                data = {"topic":None}
+            elif req.url.path.endswith("/enrollment"):
+                data = {"available":True,"options":[{"id":"demo","name":"示例塾","price":"3500元/人/年","renewal":True}]}
+            elif req.url.path.endswith("/code"):
+                data = {"image":base64.b64encode(bytes([255,216,255,0])).decode()}
+            else:
+                self.fail("wrong endpoint")
+            return httpx.Response(200, json={"success":True,"data":data})
+        async def send(frame, stream, content, finish, msg_item=None):
+            if finish:
+                received.append((content,msg_item))
+        with httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(api)) as http:
+            relay = StaffRelay(key.private_bytes_raw().hex(), "bot", http)
+            worker = Worker("bot","",None,"","",http,knowledge_only=True,managed_knowledge=True,relay=relay)
+            for i, q in enumerate(("示例塾入塾费用多少", "发我一下申请码")):
+                await worker.handle({"body":{"chattype":"single","msgtype":"text","aibotid":"bot",
+                                    "from":{"userid":"demo"},"msgid":str(i),"text":{"content":q}}}, send)
+        self.assertIn("3500元/人/年", received[0][0])
+        self.assertIn("示例塾", received[1][0])
+        self.assertEqual(received[1][1][0]["msgtype"],"image")
+        self.assertEqual(model[1]["previous"],"price")
+        self.assertNotIn("示例塾",str(model))
+
     async def test_knowledge_only_free_questions_and_private_contact(self):
         from .staff import StaffRelay
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey

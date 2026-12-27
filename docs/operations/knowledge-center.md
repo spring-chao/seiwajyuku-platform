@@ -40,3 +40,9 @@
 0079_service_knowledge.sql 新建 knowledge_entries 和 knowledge_feedback，独立于现有业务表，无新增外键。仅初始化并发写入锁行。原 36 条内容以 apps/wecom_bot/service_knowledge.json 为随包基线，用 node scripts/build_service_knowledge.mjs 同步 API 副本和小程序公开副本。后台已编辑条目按稳定 ID 覆盖基线，不要复用原 ID。新发布的内容无需修改基线。请备份数据库，审计元数据不能恢复旧正文。
 
 在隔离环境执行 run_migrations 与 tests/test_knowledge.py，检查重复执行、当前版本与草稿分离、权限和反馈去重。CI 的 study-meeting-mysql 使用独立 MySQL，验证有记录时拒绝降级及空表恢复。停止写入后，仅在两张表均没有业务数据时可运行对应 migrations/rollback 下的 0079_service_knowledge.down.sql，遇错必须立即停止。已有资料时保留两表，回退应用并通过前向修复或经核验的备份恢复。
+
+## 两端通用问答
+
+两端共用 POST /api/v1/knowledge/consult。首轮 100 次中，4 次用于扩写公开问法，余下 96 次通过知识库事务锁和 audit_logs 的 knowledge.ai.pilot.v1 预扣记录统一计数。失败、超时均占一次，无自动重试。记录必须保留至试点结束，不按日或重启重置。沿用 CloudBase 现有配置，只调用 deepseek-v4.1-flash。模型仅选公开话题，回答来自审核发布的内容。模型输入不含身份、聊天原文和业务记录。未识别、超限或故障时保留本地匹配。
+
+GET /api/v1/knowledge/enrollment 只返回各可选塾的公开费用、单位及通用入口开关。/enrollment/code 仅返回已启用通用入口的公开小程序码，缓存按入口版本隔离并检查停用。管理端生成、轮换和停用权限不变。

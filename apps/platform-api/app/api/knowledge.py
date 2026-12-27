@@ -122,7 +122,10 @@ def published(response, operator=False):
 
 @channel_router.get("/public")
 def public(response: Response):
-    return published(response)
+    from app.api.assistant import TERMS
+    result = published(response)
+    result["data"]["terms"] = TERMS
+    return result
 
 
 @channel_router.get("/operator")

@@ -30,6 +30,8 @@
             <block wx:if="{{item.text}}">
               <view class="source">小塾 · {{item.source}}</view>
               <text class="answer">{{item.text}}</text>
+              <image wx:if="{{item.image}}" class="entry-code" src="{{item.image}}" mode="aspectFit" show-menu-by-longpress="{{true}}" />
+              <button wx:if="{{item.apply}}" class="action" data-id="{{item.id}}" bindtap="apply">直接填写入塾申请 ›</button>
               <button wx:for="{{item.files}}" wx:key="id" wx:for-item="doc" class="action" bindtap="download" data-id="{{item.id}}" data-file="{{doc.id}}">
                 <text style="white-space: pre-wrap">{{doc.label}}</text><text>下载</text>
               </button>
@@ -54,6 +56,6 @@
       <input class="question" placeholder="输入您的问题" placeholder-class="placeholder" value="{{draft}}" maxlength="120" confirm-type="send" cursor-spacing="20" bindinput="edit" bindconfirm="send" disabled="{{busy}}" />
       <button class="send" disabled="{{busy || !draft}}" bindtap="send">发送</button>
     </view>
-    <view class="privacy">离开页面后清空对话 · 请勿输入手机号或验证码</view>
+    <view class="privacy">通用问答仅用服务词辅助识别 · 请勿输入个人信息</view>
   </view>
 </view>

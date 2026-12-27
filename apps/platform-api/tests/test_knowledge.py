@@ -113,6 +113,57 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
                          (f["user_id"],))
 
 
+def test_assistant_public_fee_image_and_revocation(actors, monkeypatch):
+    from app.api import assistant as a
+    c, _, _ = actors
+    monkeypatch.setattr(a, "_target_shuku_options", lambda: [{"name":"测试塾","id":"test"}])
+    monkeypatch.setattr(a, "_public_shuku_profile", lambda _: dict(status="READY", fee_amount="3800",
+        fee_unit="元/人/年", fee_applies_to=["ENROLLMENT","RENEWAL"], contact_name="secret", bank_account="private"))
+    monkeypatch.setattr(a, "_image_cache", {})
+    monkeypatch.setattr(a, "general_link", lambda: {"id":1,"token_hash":"test"})
+    assert c.get("enrollment").json()["data"] == {"available":True,"options":[
+        {"name":"测试塾","id":"test","price":"3800元/人/年","renewal":True}]}
+    monkeypatch.setattr(a, "wechat_code", lambda *args, **kwargs: (bytes([255,216,255,0]),"image/jpeg"))
+    assert c.get("enrollment/code").json()["data"]["mime"] == "image/jpeg"
+    monkeypatch.setattr(a, "general_link", lambda: None)
+    assert c.get("enrollment/code").status_code == 404
+
+
+def test_model_uses_only_approved_terms_and_counts_errors(actors, monkeypatch):
+    import httpx
+    from app.api import assistant as a
+    c, _, _ = actors
+    monkeypatch.setenv("WECHAT_MEMBER_BINDING_ENABLED", "true")
+    monkeypatch.setenv("BIRTHDAY_AI_MODEL", a.MODEL)
+    monkeypatch.setenv("CLOUDBASE_AI_ENV_ID", "offline")
+    monkeypatch.setenv("CLOUDBASE_AI_API_KEY", "mock")
+    monkeypatch.setattr(a, "LIMIT", 2)
+    monkeypatch.setattr(a, "RESERVATION", "knowledge.ai.test." + uuid4().hex)
+    body = {"words":["申请码"], "previous":"price"}
+    assert c.post("consult",json=body).status_code == 401
+    monkeypatch.setattr(a, "resolve_wechat_session", lambda _: {"verified_user_id": 1})
+    calls = []
+    def model(url, **kwargs):
+        calls.append(kwargs["json"])
+        if len(calls)==2:
+            raise httpx.ReadTimeout("test")
+        return httpx.Response(200, request=httpx.Request("POST","https://test.invalid"),
+            json={"choices":[{"finish_reason":"stop","message":{"content":"applyCode"}}]})
+    monkeypatch.setattr(a.httpx, "post", model)
+    monkeypatch.setattr(a, "exchange_wechat_code", lambda code: {"openid":"not-a-model-input"})
+    def ask(**extra):
+        return c.post("consult",json={**body,**extra},headers={"Authorization":"Bearer test"})
+    assert ask(words=["示例人物"]).status_code == 422
+    assert ask(previous="示例人物").status_code == 422
+    assert ask(text="禁止传送原文").status_code == 422
+    assert ask().json()["data"]["topic"] == "applyCode"
+    assert c.post("consult", json={**body, "wx_login_code":"test-login-only"}).json()["data"]["topic"] is None
+    assert ask().json()["data"]["topic"] is None
+    assert len(calls)==2 and calls[0]["model"] == a.MODEL
+    assert "verified_user_id" not in str(calls)
+    assert "test-login-only" not in str(calls) and "not-a-model-input" not in str(calls)
+
+
 def draft():
     suffix = uuid4().hex[:8].translate(str.maketrans("0123456789", "abcdefghij"))
     return dict(revision=0, category="学习与学分", question="怎样查找学习笔记" + suffix,

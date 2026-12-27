@@ -15,11 +15,17 @@ class StaffRelay:
         self.choices = {}
 
     def request(self, uid, action, **fields):
+        return self.signed_post(uid, "/api/v1/wecom/staff/relay", action=action, **fields)
+
+    def consult(self, uid, words, previous):
+        return self.signed_post(uid, "/api/v1/knowledge/consult", words=words, previous=previous).get("topic")
+
+    def signed_post(self, uid, path, **fields):
         subject = sha256(json.dumps([self.bot_id, uid]).encode()).hexdigest()
-        body = dict(subject=subject, stamp=time_ns() // 1000, action=action, **fields)
+        body = dict(subject=subject, stamp=time_ns() // 1000, **fields)
         payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
         signature = self.key.sign(("wecom-staff-v1:" + payload).encode()).hex()
-        res = self.http.post("/api/v1/wecom/staff/relay", json=body, follow_redirects=False,
+        res = self.http.post(path, json=body, follow_redirects=False,
                              headers={"X-Wecom-Signature": signature})
         res.raise_for_status()
         return res.json()["data"]
