@@ -175,6 +175,8 @@ test("monthly renewal, scoped headcounts, class deduplication and status across 
   await ask("记住常用组织是昆山分中心");
   assert.match((await ask("本月续费率")).text, /60.0%/);
   assert.match((await ask("当前授权范围本月续费率")).text, /66.7%/);
+  assert.match((await ask("班会出勤率")).text, /80.0%/);
+  assert.match((await ask("本月班会出勤率")).text, /80.0%/);
   const first = await ask("示例一班本月出勤率");
   assert.match(first.text, /1 场.*\n.*80.0%/);
   assert.match((await ask("上个月呢？", first)).text, /2025年12月.*\n.*80.0%/);
