@@ -3,6 +3,11 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { usePermissionStore } from "@/store/modules/permission";
 import { useUserStore } from "@/store/modules/user";
+import {
+  getMemberOrgCatalog,
+  getMembers,
+  type MemberListParams
+} from "@/api/seiwajyuku";
 import { answer, menuActions } from "@/utils/xiaoshu.mjs";
 
 const route = useRoute();
@@ -20,6 +25,14 @@ const current = computed(() => actions.value.find(a => a.path === route.path));
 const suggestions = computed(() => {
   const related = actions.value.filter(a => a.path !== route.path && a.tip);
   const local = current.value?.tip ? ["这页怎么用？"] : [];
+  if (current.value?.path === "/operations/members") {
+    return [
+      ...local,
+      "当前授权范围在册多少人？",
+      "按分中心查人数",
+      "按班级查人数"
+    ];
+  }
   return [
     ...local,
     ...related.slice(0, 2).map(a => "打开" + a.title),
@@ -28,6 +41,8 @@ const suggestions = computed(() => {
   ];
 });
 type Turn = {
+  source?: string;
+  countContext?: { id: string | null; status: string };
   question: string;
   text: string;
   image?: string;
@@ -125,6 +140,7 @@ async function ask(value: string) {
     )
       ? "已隐藏问题"
       : question;
+  const previous = turns.value.at(-1)?.countContext;
   turns.value = [
     ...turns.value.slice(-9),
     { question: label, text: "正在查找…" }
@@ -132,7 +148,47 @@ async function ask(value: string) {
   nextTick(scrollEnd);
   let result;
   try {
-    result = await answer(question, actions.value, current.value, load);
+    const access = user.permissions.includes("members:read")
+      ? {
+          async catalog() {
+            const res = await getMemberOrgCatalog();
+            if (!res.success || ticket !== epoch) throw Error();
+            return res.data;
+          },
+          async count(params: MemberListParams) {
+            if (ticket !== epoch) throw Error();
+            // The roster endpoint requires pagination. Project the smallest page to a scalar immediately.
+            const { success, data } = await getMembers({
+              ...params,
+              page: 1,
+              page_size: 1
+            });
+            if (
+              !success ||
+              data.scope?.keyword ||
+              [
+                "status",
+                "shuku_org_unit_id",
+                "management_org_unit_id",
+                "class_org_unit_id",
+                "group_org_unit_id"
+              ].some(key => (data.scope?.[key] ?? undefined) !== params[key])
+            )
+              throw Error();
+            return params.status === "ACTIVE"
+              ? data.summary.active_count
+              : data.pagination.total;
+          }
+        }
+      : undefined;
+    result = await answer(
+      question,
+      actions.value,
+      current.value,
+      load,
+      access,
+      previous
+    );
   } catch {
     result = {
       text: "暂时无法读取公开资料。请稍后重试，仍可在这里查找功能入口。"
@@ -188,6 +244,7 @@ async function ask(value: string) {
         <article v-for="(t, i) in turns" :key="i">
           <p class="mine">{{ t.question }}</p>
           <div class="reply">
+            <small v-if="t.source" class="source">{{ t.source }}</small>
             {{ t.text }}
             <img
               v-if="t.image"
@@ -404,6 +461,11 @@ header strong {
   margin-left: auto;
   color: white;
   border-radius: 15px 4px 15px 15px;
+}
+.reply .source {
+  display: block;
+  color: #895438;
+  margin-bottom: 5px;
 }
 .reply img {
   display: block;
