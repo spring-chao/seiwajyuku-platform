@@ -71,6 +71,10 @@
 
   <view wx:if="{{!loading && (member || isEmployee)}}" class="account-settings">
     <button class="plain-button" bindtap="toggleAccountSettings">账号与绑定 {{accountSettingsOpen ? '−' : '+'}}</button>
+    <block wx:if="{{accountSettingsOpen && isEmployee}}">
+      <button class="plain-button" bindtap="pairWeCom" data-action="bind">绑定企微助手</button>
+      <button class="plain-button" bindtap="pairWeCom" data-action="unlink">解除企微助手绑定</button>
+    </block>
     <button wx:if="{{accountSettingsOpen}}" class="plain-button" loading="{{unbinding}}" disabled="{{unbinding}}" bindtap="unbind">解除当前微信绑定</button>
   </view>
 </view>

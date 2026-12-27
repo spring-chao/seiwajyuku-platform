@@ -239,10 +239,17 @@ jobs:
         env:
           CREDIT_MIGRATION_ISOLATED_MYSQL: "1"
           CREDIT_MIGRATION_ISOLATED_ROOT_PASSWORD: ci-b21-root
-      - name: Verify 0079 guarded rollback and reapply in isolated MySQL
+      - name: Verify knowledge and WeCom guarded rollback and reapply in isolated MySQL
         run: |
           container="${{ job.services.mysql.id }}"
           run_sql() { docker exec -i "$container" sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" seiwajyuku_b21_test "$@"' sh "$@"; }
+          test "$(run_sql -N -e 'SELECT COUNT(*) FROM wecom_bindings')" -gt 0
+          if run_sql < migrations/rollback/mysql/0081_wecom_bindings.down.sql; then exit 1; fi
+          run_sql -e 'DELETE FROM wecom_bindings'
+          run_sql < migrations/rollback/mysql/0081_wecom_bindings.down.sql
+          run_sql < migrations/mysql/0081_wecom_bindings.sql
+          run_sql < migrations/mysql/0081_wecom_bindings.sql
+          run_sql -e "INSERT INTO schema_migrations(version,applied_at) VALUES ('0081_wecom_bindings.sql',UTC_TIMESTAMP())"
           count="$(run_sql -N -e "SELECT COUNT(*) FROM knowledge_entries WHERE entry_id <> '_lock'")"
           test "$count" -ge 2
           test "$(run_sql -N -e 'SELECT COUNT(*) FROM knowledge_files')" -gt 0

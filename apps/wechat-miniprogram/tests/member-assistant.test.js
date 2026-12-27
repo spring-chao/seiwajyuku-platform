@@ -47,7 +47,9 @@ test("managed public answers and opt-in feedback do not forward the original con
     sent.push({url, ...opts});
     return {success: true};
   }, "test", true);
+  h.app.globalData.environment = "PRODUCTION";
   h.page.onLoad();
+  assert.equal(h.page.data.downloads, true);
   await new Promise(setImmediate);
   await h.page.ask("如何查看学习笔记");
   assert.equal(h.last().text, "新发布内容");
@@ -71,6 +73,7 @@ test("all bound members can select another class, year, month and meeting materi
   const rows = [file(1), file(2,{study_year:1}), file(3,{study_month:2}), file(4,{class_name:"示例班"}),
     file(5,{material:"流程", ext:"pdf"}), file(6,{meeting:"小组学习会"}), file(7,{file_id:"../other"})];
   const h = harness(url => url.endsWith("/materials") ? rows : {base64:"YQ=="});
+  h.app.globalData.environment = "PRODUCTION";
   const q = "下载远山班第二学年第三个月的班会流程、PPT";
   const guest = harness(null, "");
   await guest.page.ask(q);
@@ -90,6 +93,10 @@ test("all bound members can select another class, year, month and meeting materi
   assert.equal(opened[0].showMenu, true);
   assert.equal(opened[0].fileType, "pptx");
   assert.equal(h.calls[1].url, "/api/v1/knowledge/materials/" + rows[0].file_id);
+  await h.page.ask("那PPT呢？");
+  assert.deepEqual(h.last().files.map(r => r.id), [rows[0].file_id]);
+  await h.page.ask("第二个月呢？");
+  assert.deepEqual(h.last().files.map(r => r.id), [rows[2].file_id]);
   await h.page.ask("远山班第3个月的小组学习会课件");
   assert.deepEqual(h.last().files.map(r => r.id), [rows[5].file_id]);
   await h.page.ask("本班班会资料下载");

@@ -34,6 +34,28 @@ function harness(request, session = "account-a", login) {
   return { app, calls, wx, page, ...utility.exports };
 }
 
+test("WeCom pairing needs current staff, confirmation and the same session", async () => {
+  const calls = [];
+  const h = harness(async (url, opts) => {
+    calls.push([url, opts.auth, opts.data.code]);
+    return { success: true, data: { bound: true } };
+  });
+  const page = h.page("home/index");
+  page._homeVisible = true;
+  const pair = () => page.pairWeCom({ currentTarget: { dataset: { action: "bind" } } });
+  pair();
+  assert.equal(h.calls.length, 0);
+  page.setData({ isEmployee: true });
+  pair();
+  h.app.setPersonSession("account-b");
+  await h.calls[0].success({ confirm: true });
+  assert.equal(calls.length, 0);
+  pair();
+  h.wx.showModal = async () => ({ confirm: true, content: " abcdefgh2345 " });
+  await h.calls[1].success({ confirm: true });
+  assert.deepEqual(calls, [["/api/v1/wecom/staff/binding", true, "ABCDEFGH2345"]]);
+});
+
 test("binding conflict recovers a server binding even with no cached session, then binds another person", async () => {
   let serverBound = true;
   const requests = [];

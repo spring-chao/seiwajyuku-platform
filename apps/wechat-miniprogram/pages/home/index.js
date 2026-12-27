@@ -187,6 +187,46 @@ Page({
     wx.navigateTo({ url: "/pages/assistant/index" });
   },
 
+  pairWeCom(event) {
+    if (!this.data.isEmployee || !this._homeVisible || this._pairing) return;
+    const action = event.currentTarget.dataset.action;
+    const bind = action === "bind";
+    const epoch = this._homeVisibilityEpoch;
+    const session = () => app.globalData.personSessionToken || app.globalData.memberSessionToken;
+    const token = session();
+    const current = () => this._homeVisible && epoch === this._homeVisibilityEpoch &&
+      this.data.isEmployee && token && token === session();
+    if (!current()) return;
+    wx.showModal({
+      title: bind ? "绑定本人的企微助手" : "解除企微助手绑定",
+      content: bind ? "仅使用本人在企微私聊发送「绑定」获得的配对码。绑定后对方可查完整电话，切勿输入他人提供的码。" :
+        "解除后将无法在企微中查询学长电话，普通问答仍可使用。",
+      confirmText: bind ? "继续" : "解除",
+      success: async res => {
+        if (!current() || !res.confirm) return;
+        const data = { action };
+        if (bind) {
+          const input = await wx.showModal({ title: "输入企微配对码", editable: true,
+            placeholderText: "12 位配对码，5 分钟内有效", confirmText: "绑定" });
+          if (!current() || !input.confirm) return;
+          data.code = (input.content || "").trim().toUpperCase();
+          if (!/^[A-Z2-9]{12}$/.test(data.code)) {
+            return wx.showToast({ title: "请核对配对码", icon: "none" });
+          }
+        }
+        if (this._pairing) return;
+        this._pairing = true;
+        try {
+          const response = await request("/api/v1/wecom/staff/binding", { method: "POST", auth: true, data });
+          if (!response.success || response.data.bound !== bind) throw new Error();
+          if (current()) wx.showToast({ title: bind ? "已绑定企微助手" : "已解除企微绑定" });
+        } catch (e) {
+          if (current()) wx.showToast({ title: e.statusCode === 409 ? e.message : "请核对专职身份或稍后重试", icon: "none" });
+        } finally { this._pairing = false; }
+      }
+    });
+  },
+
   toggleAccountSettings() {
     if (!this.data.unbinding) this.setData({ accountSettingsOpen: !this.data.accountSettingsOpen });
   },

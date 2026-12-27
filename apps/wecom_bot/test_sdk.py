@@ -18,6 +18,44 @@ from .worker import SafeLogger, Worker, main
 
 
 class WeComSmokeTest(IsolatedAsyncioTestCase):
+    async def test_knowledge_only_free_questions_and_private_contact(self):
+        from .staff import StaffRelay
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        calls = []
+
+        def platform(req):
+            calls.append(req.url.path)
+            if req.url.path.endswith("/public"):
+                source = Path(__file__).with_name("service_knowledge.json")
+                return httpx.Response(200, json={"data": json.loads(source.read_text(encoding="utf8"))})
+            self.assertEqual(req.url.path, "/api/v1/wecom/staff/relay")
+            body = json.loads(req.content)
+            raw = "wecom-staff-v1:" + json.dumps(body, sort_keys=True, separators=(",", ":"))
+            key.public_key().verify(bytes.fromhex(req.headers["X-Wecom-Signature"]), raw.encode())
+            if body["action"] == "pair":
+                data = {"state":"pair","code":"ABCDEFGH2345"}
+            elif body.get("name") == "示例":
+                data = {"state":"found", "phone":"13" + "0"*9}
+            else:
+                data = {"state":"unbound"}
+            return httpx.Response(200, json={"success": True, "data":data})
+
+        with httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(platform)) as http:
+            relay = StaffRelay(key.private_bytes_raw().hex(), "bot", http)
+            worker = Worker("bot", "", None, "", "", http, knowledge_only=True, managed_knowledge=True, relay=relay)
+            self.assertIn("来源",worker.query("guest","你好，请问现场怎么签到呀？"))
+            self.assertIn("刷新",worker.query("guest","那失败怎么办？"))
+            self.assertEqual(set(calls),{"/api/v1/knowledge/public"})
+            self.assertIn("绑定",worker.query("guest","某某学长的电话"))
+            self.assertIn("ABCDEFGH2345",worker.query("staff","绑定"))
+            for q in ("帮我查一下示例学长的电话", "怎么联系示例", "示例的手机号是多少？"):
+                self.assertIn("13"+"0"*9, worker.query("staff",q))
+            count = len(calls)
+            await worker.handle({"body":{"chattype":"group","msgtype":"text","aibotid":"bot",
+                                 "from":{"userid":"staff"},"msgid":"m","text":{"content":"示例的电话"}}}, None)
+            self.assertEqual(count, len(calls))
+
     async def test_private_file_requires_editor_and_deduplicates_events(self):
         from .files import attachment
         from .platform import Notice

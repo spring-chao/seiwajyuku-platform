@@ -11,7 +11,6 @@ Page({
   data: { ...empty(), topics },
 
   onLoad() {
-    if (getApp().globalData.environment === "PRODUCTION") return;
     this.setData({ downloads: true });
     request("/api/v1/knowledge/public", { timeout: 5000 }).then(res => {
       if (res.success === true) this._guide = publicGuide(res.data);
@@ -50,6 +49,7 @@ Page({
   },
 
   onHide() {
+    this._filters = null;
     this._more = null;
     this._lastIntent = "";
     this._token = "";
@@ -152,10 +152,10 @@ Page({
     };
     let result;
     try {
-      result = intent === "materials" && getApp().globalData.environment === "PRODUCTION"
-        ? reply("学习资料请先查看学习资源中心。", "resources")
-        : await resolveAnswer(intent, question, get, Boolean(this._token), guide);
+      result = await resolveAnswer(intent, question, get, Boolean(this._token), guide, this._filters);
       if (!current()) return;
+      this._filters = result.filters;
+      delete result.filters;
       if (result.remaining) {
         if (!this._more) this._more = {};
         this._more[id] = result.remaining;
@@ -180,6 +180,7 @@ Page({
         return;
       }
       this._lastIntent = "";
+      this._filters = null;
       result = intent === "materials" ? reply("资料目录暂时无法加载，请稍后再试。") : intent === "events"
         ? reply("当前场次暂时无法加载。现场可用微信扫描备用签到码，或请工作人员帮助签到。", "checkin")
         : reply("暂时无法核实您的记录，请稍后再试。", "home");
