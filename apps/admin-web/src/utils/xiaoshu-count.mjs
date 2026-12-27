@@ -83,7 +83,7 @@ function parse(input, previous) {
   return { name, status };
 }
 
-function catalogRows(catalog) {
+export function catalogRows(catalog) {
   if (!Array.isArray(catalog?.units)) throw Error("catalog");
   const byId = new Map(catalog.units.map(row => [row.id, row]));
   return catalog.units
@@ -133,6 +133,13 @@ export async function countAnswer(input, actions, access, previous) {
   if (!access || !actions.some(a => a.path === "/operations/members"))
     return denied;
   const { status } = request;
+  if (
+    request.id === null &&
+    !previous &&
+    access.defaultOrg &&
+    !/授权范围|全平台/.test(input)
+  )
+    request.id = access.defaultOrg;
   try {
     let label = "当前授权范围",
       id = null;
