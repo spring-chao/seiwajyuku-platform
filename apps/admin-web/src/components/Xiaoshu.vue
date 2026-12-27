@@ -8,7 +8,18 @@ import {
   getMembers,
   type MemberListParams
 } from "@/api/seiwajyuku";
-import { answer, menuActions } from "@/utils/xiaoshu.mjs";
+import { menuActions } from "@/utils/xiaoshu.mjs";
+import { respond } from "@/utils/xiaoshu-agent.mjs";
+import { preferences } from "@/utils/xiaoshu-memory.mjs";
+import { searchPublic } from "@/utils/xiaoshu-web.mjs";
+import { chinaDate } from "@/utils/business-date";
+import { getCreditLedgerOverview } from "@/api/learning-credits";
+import {
+  getAttendanceActivityRows,
+  getRenewalOverview
+} from "@/api/seiwajyuku";
+import { getCurrentUser } from "@/api/user";
+import { http } from "@/utils/http";
 
 const route = useRoute();
 const router = useRouter();
@@ -20,6 +31,13 @@ const actions = computed(() =>
   !route.matched.some(r => r.meta.public)
     ? menuActions(menu.wholeMenus, user.permissions)
     : []
+);
+const signed = computed(() =>
+  Boolean(
+    user.username &&
+    route.path !== "/login" &&
+    !route.matched.some(r => r.meta.public)
+  )
 );
 const current = computed(() => actions.value.find(a => a.path === route.path));
 const suggestions = computed(() => {
@@ -42,6 +60,16 @@ const suggestions = computed(() => {
 });
 type Turn = {
   source?: string;
+  search?: string;
+  topic?: string;
+  metricContext?: { kind: string; name?: string; all?: boolean };
+  links?: Array<{
+    source: string;
+    title: string;
+    url: string;
+    excerpt: string;
+  }>;
+  more?: string;
   countContext?: { id: string | null; status: string };
   question: string;
   text: string;
@@ -93,7 +121,9 @@ function toggle(event?: MouseEvent) {
 function scrollEnd() {
   if (history.value) history.value.scrollTop = history.value.scrollHeight;
 }
+let connection: AbortController | undefined;
 function clear() {
+  connection?.abort();
   epoch++;
   turns.value = [];
   draft.value = "";
@@ -128,6 +158,48 @@ async function load(resource: string) {
   if (!result.success) throw Error();
   return result.data;
 }
+function beginSearch() {
+  if (busy.value) return;
+  if (!draft.value.startsWith("联网查")) draft.value = "联网查 " + draft.value;
+  nextTick(() => input.value?.focus());
+}
+async function confirmSearch(turn: Turn) {
+  if (
+    !signed.value ||
+    busy.value ||
+    !turn.search ||
+    turns.value.at(-1) !== turn
+  )
+    return;
+  const keyword = turn.search;
+  const ticket = ++epoch;
+  const controller = new AbortController();
+  connection = controller;
+  const timer = setTimeout(() => controller.abort(), 10000);
+  busy.value = true;
+  turn.search = undefined;
+  turn.source = "联网查询";
+  turn.text = "正在查找公开来源…";
+  try {
+    const result = await searchPublic(keyword, controller.signal);
+    if (ticket === epoch) {
+      Object.assign(turn, result);
+      nextTick(() =>
+        history.value
+          ?.querySelector("article:last-child")
+          ?.scrollIntoView({ block: "nearest" })
+      );
+    }
+  } catch {
+    if (ticket === epoch) turn.text = "没有取得结果，请检查网络后重试。";
+  } finally {
+    clearTimeout(timer);
+    if (ticket === epoch) {
+      busy.value = false;
+      connection = undefined;
+    }
+  }
+}
 async function ask(value: string) {
   const question = value.trim().slice(0, 120);
   if (busy.value || !question) return;
@@ -140,7 +212,7 @@ async function ask(value: string) {
     )
       ? "已隐藏问题"
       : question;
-  const previous = turns.value.at(-1)?.countContext;
+  const previous = turns.value.at(-1);
   turns.value = [
     ...turns.value.slice(-9),
     { question: label, text: "正在查找…" }
@@ -148,47 +220,103 @@ async function ask(value: string) {
   nextTick(scrollEnd);
   let result;
   try {
-    const access = user.permissions.includes("members:read")
+    const access =
+      signed.value && user.permissions.includes("members:read")
+        ? {
+            async catalog() {
+              const res = await getMemberOrgCatalog();
+              if (!res.success || ticket !== epoch) throw Error();
+              return res.data;
+            },
+            async count(params: MemberListParams) {
+              if (ticket !== epoch) throw Error();
+              // The roster endpoint requires pagination. Project the smallest page to a scalar immediately.
+              const { success, data } = await getMembers({
+                ...params,
+                page: 1,
+                page_size: 1
+              });
+              if (
+                !success ||
+                data.scope?.keyword ||
+                [
+                  "status",
+                  "shuku_org_unit_id",
+                  "management_org_unit_id",
+                  "class_org_unit_id",
+                  "group_org_unit_id"
+                ].some(key => (data.scope?.[key] ?? undefined) !== params[key])
+              )
+                throw Error();
+              return params.status === "ACTIVE"
+                ? data.summary.active_count
+                : data.pagination.total;
+            }
+          }
+        : undefined;
+    const tools = signed.value
       ? {
-          async catalog() {
-            const res = await getMemberOrgCatalog();
-            if (!res.success || ticket !== epoch) throw Error();
-            return res.data;
-          },
-          async count(params: MemberListParams) {
-            if (ticket !== epoch) throw Error();
-            // The roster endpoint requires pagination. Project the smallest page to a scalar immediately.
-            const { success, data } = await getMembers({
-              ...params,
-              page: 1,
-              page_size: 1
-            });
+          today: chinaDate(),
+          can: (p: string) => user.permissions.includes(p),
+          catalog: access?.catalog,
+          async memory() {
+            const me = await getCurrentUser();
             if (
-              !success ||
-              data.scope?.keyword ||
-              [
-                "status",
-                "shuku_org_unit_id",
-                "management_org_unit_id",
-                "class_org_unit_id",
-                "group_org_unit_id"
-              ].some(key => (data.scope?.[key] ?? undefined) !== params[key])
+              !me.success ||
+              me.data.username !== user.username ||
+              ticket !== epoch
             )
               throw Error();
-            return params.status === "ACTIVE"
-              ? data.summary.active_count
-              : data.pagination.total;
+            const store = preferences(window.localStorage, me.data.id);
+            return {
+              ...store,
+              change: (patch: unknown) => {
+                if (ticket !== epoch) throw Error();
+                store.change(patch);
+              }
+            };
+          },
+          async explain(data: { topic: string; task: string; style: string }) {
+            if (ticket !== epoch) throw Error();
+            const res = await http.request<{ data: { answer: string } }>(
+              "post",
+              "/api/v1/knowledge/explain",
+              { data, timeout: 21000 }
+            );
+            return res.data.answer;
+          },
+          async brief(year: number, month: number) {
+            if (ticket !== epoch) throw Error();
+            return (
+              await http.request<{ data: unknown }>(
+                "get",
+                "/api/v1/knowledge/operations-brief",
+                { params: { year, month } }
+              )
+            ).data;
+          },
+          async credits() {
+            if (ticket !== epoch) throw Error();
+            return (await getCreditLedgerOverview()).data;
+          },
+          async sessions(ym: string) {
+            if (ticket !== epoch) throw Error();
+            return (await getAttendanceActivityRows(ym)).data;
+          },
+          async renewals(year: number) {
+            if (ticket !== epoch) throw Error();
+            return (await getRenewalOverview(year)).data;
           }
         }
       : undefined;
-    result = await answer(
-      question,
-      actions.value,
-      current.value,
+    result = await respond(question, {
+      actions: actions.value,
+      current: current.value,
       load,
       access,
+      tools,
       previous
-    );
+    });
   } catch {
     result = {
       text: "暂时无法读取公开资料。请稍后重试，仍可在这里查找功能入口。"
@@ -246,6 +374,33 @@ async function ask(value: string) {
           <div class="reply">
             <small v-if="t.source" class="source">{{ t.source }}</small>
             {{ t.text }}
+            <button
+              v-if="t.search && i === turns.length - 1"
+              :disabled="busy"
+              @click="confirmSearch(t)"
+            >
+              确认联网查询 ›
+            </button>
+            <a
+              class="citation"
+              v-for="entry in t.links"
+              :key="entry.url"
+              :href="entry.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <small>{{ entry.source }} ↗</small
+              ><strong>{{ entry.title }}</strong>
+              <span>{{ entry.excerpt }}</span>
+            </a>
+            <a
+              class="citation"
+              v-if="t.more"
+              :href="t.more"
+              target="_blank"
+              rel="noopener noreferrer"
+              >在必应搜索更多网页 ↗</a
+            >
             <img
               v-if="t.image"
               :src="t.image"
@@ -273,6 +428,11 @@ async function ask(value: string) {
         </article>
       </div>
       <footer>
+        <div v-if="signed" class="tool-row">
+          <button :disabled="busy" @click="beginSearch">联网查询</button>
+          <button :disabled="busy" @click="ask('查看记忆')">个人记忆</button>
+          <button :disabled="busy" @click="ask('运营统计')">运营统计</button>
+        </div>
         <form @submit.prevent="ask(draft)">
           <input
             ref="input"
@@ -280,10 +440,14 @@ async function ask(value: string) {
             aria-label="输入问题"
             autocomplete="off"
             maxlength="120"
-            placeholder="问问题，或查找功能入口"
+            :placeholder="
+              signed
+                ? '问业务，或试试「什么是 PDCA」'
+                : '问问题，或查找功能入口'
+            "
           /><button :disabled="busy || !draft.trim()">发送</button>
         </form>
-        <small>离开页面清空对话 · 请勿输入个人信息</small>
+        <small>换页清空对话 · 仅按要求记住偏好</small>
       </footer>
     </section>
   </aside>
@@ -393,7 +557,7 @@ async function ask(value: string) {
   display: flex;
   flex-direction: column;
   width: min(385px, calc(100vw - 32px));
-  height: min(560px, calc(100dvh - 48px));
+  height: min(650px, calc(100dvh - 48px));
   bottom: 20px;
   border-radius: 22px;
   overflow: hidden;
@@ -516,5 +680,42 @@ footer small {
   text-align: center;
   color: #826d69;
   margin-top: 8px;
+}
+.tool-row {
+  display: flex;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.tool-row button {
+  flex: 1;
+  font-size: 13px;
+  border-radius: 18px;
+  background: #faf0e9;
+  padding: 5px 0;
+  white-space: nowrap;
+}
+.shu .tool-row button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.citation {
+  display: block;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #efded4;
+  color: #762638;
+  text-decoration: none;
+}
+.citation strong,
+.citation span {
+  display: block;
+}
+.citation span {
+  font-size: 13px;
+  color: #644d49;
+  line-height: 1.6;
+}
+.citation:hover strong {
+  text-decoration: underline;
 }
 </style>

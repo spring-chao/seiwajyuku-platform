@@ -35,6 +35,7 @@ type LoginResponse = {
 type MeResponse = {
   success: boolean;
   data: {
+    id: number;
     username: string;
     display_name: string;
     roles: string[];
