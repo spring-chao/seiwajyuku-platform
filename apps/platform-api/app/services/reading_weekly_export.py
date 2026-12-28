@@ -149,78 +149,85 @@ def _staff(c, ids, end):
         (*sorted(ids), end.isoformat()+'T23:59:59', end.isoformat())).fetchall()]
 
 
+def report_data(c, actor, class_id, start, end, pauses):
+    selected, ids = _context(c, actor, class_id)
+    if not sources.available(c):
+        raise ValueError('读书来源存储尚未准备，暂不能导出')
+    days = []
+    for index in range((end-start).days+1):
+        day = start + timedelta(days=index)
+        workday = activity.is_workday(c, day)
+        if workday is None:
+            raise ValueError(f'{day}的读书工作日日历未配置，请先准备日历')
+        if workday:
+            days.append(day)
+    if not days:
+        raise ValueError('所选区间没有读书工作日')
+    members = _roster(c, ids, start, end)
+    if not members:
+        raise ValueError('所选班级在统计区间没有有效名册')
+    paused = _pauses(pauses, {m['id'] for m in members}, start, end)
+    raw = [dict(r) for r in execute(c,
+        'SELECT r.member_id,r.occurred_on,r.record_json,i.id AS import_id '
+        'FROM learning_credit_source_rows r JOIN learning_credit_source_imports i ON i.id=r.import_id '
+        "WHERE i.source_kind='DAILY_READING' AND i.class_org_unit_id IN (" + ','.join('?' for _ in ids) + ') '
+        'AND r.occurred_on>=? AND r.occurred_on<=? ORDER BY i.id,r.id',
+        (*sorted(ids), start.isoformat(), end.isoformat())).fetchall()]
+    records = defaultdict(set); imports = {}; ignored = {}
+    for row in raw:
+        record = json.loads(row['record_json'])
+        state = record.get('已完成录音')
+        records[(int(row['member_id']), str(row['occurred_on'])[:10])].add(state)
+    for source in source_metadata(c,(r['import_id'] for r in raw)):
+        imports[source['id']] = _safe_text(source['original_filename'])
+        ignored[source['file_sha256']] = int(source['ignored_count'] or 0)
+    data = {'class_name': selected['name'], 'center_name': selected.get('parent_name') or '',
+        'start': start, 'end': end, 'days': days, 'groups': [], 'ignored': sum(ignored.values()),
+        'sources': imports, 'staff': _staff(c, ids, end), 'total_completed': 0, 'total_required': 0, 'pending': False}
+    # Treat an entirely unsourced week as pending even if another week has data.
+    covered = {date.fromisoformat(day).isocalendar()[:2] for _, day in records}
+    groups = {}
+    for member in members:
+        exempt = exemption_reason(member['group_name'], selected['name'], metric='reading')
+        values = []; completed = required = 0; pending = False
+        for day in days:
+            if day not in member['included_days']:
+                values.append('不在本班'); continue
+            if day in paused[member['id']]:
+                values.append('暂停'); continue
+            if member['status'] == 'SUSPENDED':
+                values.append('停学'); continue
+            if exempt:
+                values.append('免要求'); continue
+            required += 1
+            states = records.get((member['id'], day.isoformat()), set())
+            # Completion is evidence of a finished task, even if an older
+            # import still contains the pre-completion "未提交" snapshot.
+            value = '待同步' if day.isocalendar()[:2] not in covered else '√' if '是' in states else '×'
+            values.append(value)
+            completed += value == '√'
+            pending |= value in ('待同步','待核对')
+        item = {**member, 'values': values, 'completed': completed, 'required': required,
+            'pending': pending, 'rate': None if pending or exempt else completed/required if required else 0}
+        key = member['group_id']
+        group = groups.setdefault(key, {'name': member['group_name'], 'members': [], 'completed': 0, 'required': 0, 'pending': False})
+        group['members'].append(item); group['completed'] += completed; group['required'] += required; group['pending'] |= pending
+    data['groups'] = list(groups.values())
+    for group in data['groups']:
+        data['total_completed'] += group['completed']; data['total_required'] += group['required']; data['pending'] |= group['pending']
+    return data
+
+
 def export_weekly(actor, class_id, occurred_from, occurred_to, pauses=()):
     start, end = period(occurred_from, occurred_to)
     c = connect()
     try:
-        selected, ids = _context(c, actor, class_id)
-        if not sources.available(c):
-            raise ValueError('读书来源存储尚未准备，暂不能导出')
-        days = []
-        for index in range((end-start).days+1):
-            day = start + timedelta(days=index)
-            workday = activity.is_workday(c, day)
-            if workday is None:
-                raise ValueError(f'{day}的读书工作日日历未配置，请先准备日历')
-            if workday:
-                days.append(day)
-        if not days:
-            raise ValueError('所选区间没有读书工作日')
-        members = _roster(c, ids, start, end)
-        if not members:
-            raise ValueError('所选班级在统计区间没有有效名册')
-        paused = _pauses(pauses, {m['id'] for m in members}, start, end)
-        raw = [dict(r) for r in execute(c,
-            'SELECT r.member_id,r.occurred_on,r.record_json,i.id AS import_id '
-            'FROM learning_credit_source_rows r JOIN learning_credit_source_imports i ON i.id=r.import_id '
-            "WHERE i.source_kind='DAILY_READING' AND i.class_org_unit_id IN (" + ','.join('?' for _ in ids) + ') '
-            'AND r.occurred_on>=? AND r.occurred_on<=? ORDER BY i.id,r.id',
-            (*sorted(ids), start.isoformat(), end.isoformat())).fetchall()]
-        records = defaultdict(set); imports = {}; ignored = {}
-        for row in raw:
-            record = json.loads(row['record_json'])
-            state = record.get('已完成录音')
-            records[(int(row['member_id']), str(row['occurred_on'])[:10])].add(state)
-        for source in source_metadata(c,(r['import_id'] for r in raw)):
-            imports[source['id']] = _safe_text(source['original_filename'])
-            ignored[source['file_sha256']] = int(source['ignored_count'] or 0)
-        data = {'class_name': selected['name'], 'center_name': selected.get('parent_name') or '',
-            'start': start, 'end': end, 'days': days, 'groups': [], 'ignored': sum(ignored.values()),
-            'sources': imports, 'staff': _staff(c, ids, end), 'total_completed': 0, 'total_required': 0, 'pending': False}
-        groups = {}
-        for member in members:
-            exempt = exemption_reason(member['group_name'], selected['name'], metric='reading')
-            values = []; completed = required = 0; pending = False
-            for day in days:
-                if day not in member['included_days']:
-                    values.append('不在本班'); continue
-                if day in paused[member['id']]:
-                    values.append('暂停'); continue
-                if member['status'] == 'SUSPENDED':
-                    values.append('停学'); continue
-                if exempt:
-                    values.append('免要求'); continue
-                required += 1
-                states = records.get((member['id'], day.isoformat()), set())
-                # Completion is evidence of a finished task, even if an older
-                # import still contains the pre-completion "未提交" snapshot.
-                value = '待同步' if not raw else '√' if '是' in states else '×'
-                values.append(value)
-                completed += value == '√'
-                pending |= value in ('待同步','待核对')
-            item = {**member, 'values': values, 'completed': completed, 'required': required,
-                'pending': pending, 'rate': None if pending or exempt else completed/required if required else 0}
-            key = member['group_id']
-            group = groups.setdefault(key, {'name': member['group_name'], 'members': [], 'completed': 0, 'required': 0, 'pending': False})
-            group['members'].append(item); group['completed'] += completed; group['required'] += required; group['pending'] |= pending
-        data['groups'] = list(groups.values())
-        for group in data['groups']:
-            data['total_completed'] += group['completed']; data['total_required'] += group['required']; data['pending'] |= group['pending']
+        data = report_data(c, actor, class_id, start, end, pauses)
         book = build_workbook(data)
         content = _workbook_bytes(book)
         write_audit(c, actor_user_id=actor, action='learning.reading_weekly.export', resource_type='reading_weekly_export',
-            org_unit_id=class_id, after={'occurred_from': str(start), 'occurred_to': str(end), 'member_count': len(members),
-            'source_count': len(imports), 'ignored_count': data['ignored'], 'temporary_pauses': list(pauses),
+            org_unit_id=class_id, after={'occurred_from': str(start), 'occurred_to': str(end), 'member_count': sum(len(g['members']) for g in data['groups']),
+            'source_count': len(data['sources']), 'ignored_count': data['ignored'], 'temporary_pauses': list(pauses),
             'contact_fields': False, 'ledger_write': False})
         c.commit()
         return content

@@ -10,6 +10,8 @@ import {
   sourceExportOptions,
   sourceTemplate,
   sourceExport,
+  readingMonthlyRoster,
+  readingMonthlyExport,
   readingWeeklyRoster,
   readingWeeklyExport,
   readingWeeklySyncStatus,
@@ -93,6 +95,8 @@ const exportForm = reactive({ class_id: "", from: "2026-10-01", to: "", member_i
 const weeklyForm = reactive({ class_id: "", occurred_from: "", occurred_to: "" });
 const exportCenters = ref<{ id: string; name: string }[]>([]);
 const reportToday = new Intl.DateTimeFormat("sv-SE", {timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const readingMode = ref<"week" | "month">("week");
+const readingMonth = ref(new Date(Date.parse(reportToday + "T00:00:00Z") - 86400000).toISOString().slice(0, 7));
 const annualYear = ref<number>();
 const annualCutoff = ref("");
 const evaluationForm = reactive({ class_id: "", month: reportToday.slice(0, 7) });
@@ -222,14 +226,14 @@ const readSyncStatus = async (version: number) => {
     syncTimer = setTimeout(() => void readSyncStatus(version), 12000);
 };
 onBeforeUnmount(() => { syncVersion++; stopSyncPolling(); });
-watch(() => [weeklyForm.class_id, weeklyForm.occurred_from, weeklyForm.occurred_to], () => {
+watch(() => [weeklyForm.class_id, weeklyForm.occurred_from, weeklyForm.occurred_to, readingMode.value, readingMonth.value], () => {
   weeklyMembers.value = [];
   weeklyPauses.value = [];
   syncVersion++;
   stopSyncPolling();
   syncReceipt.value = undefined;
   syncNotice.value = "";
-  void readSyncStatus(syncVersion);
+  if (readingMode.value === "week") void readSyncStatus(syncVersion);
 });
 const checkWeeklySelection = () => {
   if (!weeklyForm.class_id || !weeklyForm.occurred_from || !weeklyForm.occurred_to)
@@ -242,9 +246,32 @@ const checkWeeklySelection = () => {
   if (weeklyForm.occurred_from.slice(0,7) !== weeklyForm.occurred_to.slice(0,7))
     throw new Error("跨月的一周请按自然月分段导出");
 };
+const monthlySelection = () => {
+  if (!weeklyForm.class_id || !readingMonth.value) throw new Error("请选择班级和统计月份");
+  return { class_id: weeklyForm.class_id, month: readingMonth.value };
+};
+const exportMonthlyReading = () => perform(async () => {
+  const selection = monthlySelection();
+  if (weeklyPauses.value.some(p => !p.member_id || !p.occurred_from || !p.occurred_to))
+    throw new Error("请补全暂停学员和暂停日期");
+  const pauses = weeklyPauses.value.map(p => ({ ...p }));
+  download(await readingMonthlyExport({ ...selection, pauses }), `班级每月读书打卡统计_${selection.month}.xlsx`);
+}, true);
 const loadWeeklyRoster = () => perform(async () => {
+  if (readingMode.value === "month") {
+    const { class_id, month } = monthlySelection();
+    const { data } = await readingMonthlyRoster(class_id, month);
+    if (readingMode.value !== "month" || class_id !== weeklyForm.class_id || month !== readingMonth.value) return;
+    if (!data.members.length) throw new Error("所选月份没有有效班级名册");
+    weeklyMembers.value = data.members;
+    weeklyPauses.value.push({ member_id: undefined, occurred_from: data.occurred_from, occurred_to: data.occurred_to, reason: "TEMPORARY" });
+    return;
+  }
   checkWeeklySelection();
-  weeklyMembers.value = (await readingWeeklyRoster(weeklyForm.class_id, weeklyForm.occurred_from, weeklyForm.occurred_to)).data.members;
+  const version = syncVersion;
+  const { data } = await readingWeeklyRoster(weeklyForm.class_id, weeklyForm.occurred_from, weeklyForm.occurred_to);
+  if (version !== syncVersion) return;
+  weeklyMembers.value = data.members;
   if (!weeklyMembers.value.length) throw new Error("所选区间没有有效班级名册");
   weeklyPauses.value.push({ member_id: undefined, occurred_from: weeklyForm.occurred_from, occurred_to: weeklyForm.occurred_to, reason: "TEMPORARY" });
 });
@@ -737,21 +764,30 @@ onMounted(() => perform(reload));
       <p>年度表使用上方所选班级，包含全班学员，不受「学员」和「新增日期」限制。默认从学年开始累计至昨天，已结束的学年截止到第 12 次学习日。可选截止月份，查看当时的累计成绩。</p>
     </section>
     <section v-if="canExport" class="section">
-      <strong>班级每周读书打卡统计</strong>
-      <p>按已保存的读书来源导出分组统计表，含每日打卡、个人完成率、小组完成率及汇总。选择同一自然周的日期，跨月分段导出；按工作日日历计算（含调休），无需先入账。</p>
-      <p>所选区间没有已保存来源时，导出表会标注「待同步」，完成率显示「待核对」。同步或上传读书来源后可重新导出。</p>
+      <strong>班级读书打卡统计</strong>
+      <el-radio-group v-model="readingMode" aria-label="读书统计周期" style="margin-left: 16px">
+        <el-radio-button value="week">每周统计</el-radio-button>
+        <el-radio-button value="month">每月统计</el-radio-button>
+      </el-radio-group>
+      <p v-if="readingMode === 'month'">月报含每日打卡、个人天数和打卡率，以及各小组和全班的周、月汇总。本月统计至昨天，按工作日（含调休）计算，休息日不计。学习分享率待补充。</p>
+      <p v-else>按已保存的读书来源导出分组统计表，含每日打卡、个人完成率、小组完成率及汇总。选择同一自然周的日期，跨月分段导出；按工作日日历计算（含调休），无需先入账。</p>
+      <p>无已保存来源的周，导出表会标注「待同步」，完成率显示「待核对」。同步或上传读书来源后可重新导出。</p>
       <el-form inline>
         <el-form-item label="统计班级"><el-select v-model="weeklyForm.class_id" filterable placeholder="选择班级">
           <el-option v-for="c in exportClasses" :key="c.id" :value="c.id" :label="c.center_name ? `${c.name} · ${c.center_name}` : c.name" />
         </el-select></el-form-item>
-        <el-form-item label="统计日期"><el-date-picker v-model="weeklyForm.occurred_from" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" />
+        <el-form-item v-if="readingMode === 'month'" label="统计月份">
+          <el-date-picker v-model="readingMonth" type="month" value-format="YYYY-MM" placeholder="选择月份" />
+        </el-form-item>
+        <el-form-item v-else label="统计日期"><el-date-picker v-model="weeklyForm.occurred_from" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" />
           <span>至</span><el-date-picker v-model="weeklyForm.occurred_to" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" />
         </el-form-item>
         <el-button :disabled="busy" @click="loadWeeklyRoster">添加本次统计临时暂停</el-button>
-        <el-button v-if="canSyncReading" :disabled="busy || syncActive" @click="syncWeeklyReading">同步更新</el-button>
-        <el-button type="primary" :loading="busy" @click="exportWeeklyReading">导出每周读书打卡 Excel</el-button>
+        <el-button v-if="readingMode === 'week' && canSyncReading" :disabled="busy || syncActive" @click="syncWeeklyReading">同步更新</el-button>
+        <el-button v-if="readingMode === 'month'" type="primary" :loading="busy" @click="exportMonthlyReading">导出每月读书打卡 Excel</el-button>
+        <el-button v-else type="primary" :loading="busy" @click="exportWeeklyReading">导出每周读书打卡 Excel</el-button>
       </el-form>
-      <p v-if="canSyncReading && (syncReceipt || syncNotice)" aria-live="polite">
+      <p v-if="readingMode === 'week' && canSyncReading && (syncReceipt || syncNotice)" aria-live="polite">
         {{ syncNotice || (syncReceipt?.empty_report ? "已同步，学习平台官网在该区间无记录" : syncLabels[syncReceipt?.status || "MISSING"]) }}
         <template v-if="syncReceipt?.saved_rows !== undefined && !syncReceipt.empty_report">。已保存 {{ syncReceipt.saved_rows }} 条</template>
         <template v-if="syncReceipt?.posting_completed && syncReceipt.posted_entries !== undefined">，已入账 {{ syncReceipt.posted_entries }} 条</template>

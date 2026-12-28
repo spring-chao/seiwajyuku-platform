@@ -15,6 +15,7 @@ from app.services import credit_source_imports as sources
 from app.services import learning_credits as credits
 from app.services import learning_activity_credits as activity
 from app.services import reading_weekly_export as weekly
+from app.services import reading_monthly_export as monthly
 from test_credit_source_excel import source_fixture
 from test_learning_activity_credits import _calendar
 
@@ -218,3 +219,86 @@ def test_reading_export_does_not_transfer_frozen_workbook_per_daily_row(reading_
         export(f,[pause(f['paused_id'],end='2026-10-05')],end='2026-10-05')
     joined=[call.args[1] for call in query.call_args_list if 'JOIN learning_credit_source_imports' in call.args[1]]
     assert joined and all('source_snapshot_json' not in sql for sql in joined)
+
+
+def _monthly_sources(f, omit=()):
+    # Five weeks with irregular workdays and one adjusted Saturday.
+    workdays = {2, 5, 6, 10, 13, 21, 28}
+    _calendar(f, year=2026, label="monthly-"+f["suffix"],
+              day_types={f"2026-10-{d:02}": "ADJUSTED_WORKDAY" if d == 10 else
+                         "NORMAL_WORKDAY" if d in workdays else "WEEKEND" for d in range(1, 32)})
+    save(f, [(f"2026-10-{d:02}", "否" if d in (5, 21) else "是") for d in sorted(workdays - set(omit))])
+    save(f, [("2026-10-06", "是")], "重复来源.xlsx")
+
+
+def test_monthly_reading_totals_weighted_with_pauses_and_duplicate_sources(reading_fixture):
+    f = reading_fixture
+    _monthly_sources(f)
+    path = "/api/v1/learning-credits/excel/reading-monthly-"
+    selection = {"class_id": f["class_id"], "month": "2026-10"}
+    payload = {**selection, "pauses": [pause(f["paused_id"], "2026-10-06", "2026-10-31")]}
+    with TestClient(app) as client:
+        assert client.post(path + "export", json=payload).status_code == 401
+        app.dependency_overrides[current_user] = lambda: credits.user_context(f["actor"])
+        try:
+            roster = client.get(path + "roster", params=selection).json()["data"]
+            assert len(roster["members"]) == 2 and roster["occurred_to"] == "2026-10-31"
+            result = client.post(path + "export", json=payload)
+            assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
+            with patch.object(sources, "effective_scope", return_value=set()):
+                assert client.post(path + "export", json=payload).status_code == 403
+                assert client.get(path + "roster", params=selection).status_code == 403
+            assert client.post(path + "export", json={**selection, "month": "2026-13"}).status_code == 400
+            assert client.post(path + "export", json={**selection, "pauses": [pause(999999999)]}).status_code == 400
+        finally:
+            app.dependency_overrides.pop(current_user, None)
+    book = load_workbook(io.BytesIO(result.content), data_only=True)
+    assert book.sheetnames == ["每月读书打卡统计", "学习小组完成率"]
+    sheet, summary = book.worksheets
+    assert [c.value for c in sheet[2][-4:]] == list(monthly.TAIL)
+    assert "10月10日" in [c.value for c in sheet[2]] and "10月11日" not in [c.value for c in sheet[2]]
+    member = next(r for r in sheet.iter_rows(values_only=True) if r[1] == f["name"])
+    assert member[-4:] == (7, 2, 5, pytest.approx(5/7))
+    assert [c.value for c in sheet[6][-4:]] == [9, 4, 5, pytest.approx(5/9)]
+    assert summary["C2"].value.startswith("第一周") and summary["G2"].value.startswith("第五周")
+    assert [c.value for c in summary[3][2:]] == [0.5, 0.5, 1, 0, 1, pytest.approx(5/9)]
+    assert summary["H5"].value == pytest.approx(5/9)
+    assert summary["B4"].value == "学习分享率" and summary["H6"].value == "待补充"
+    assert fetch_one("SELECT id FROM audit_logs WHERE action='learning.reading_monthly.export' AND org_unit_id=?",
+                     (f["class_id"],))
+
+
+def test_monthly_unsourced_week_is_pending_and_exempt_days_never_count(reading_fixture):
+    f = reading_fixture
+    _monthly_sources(f, omit=[21])
+    sheet, summary = load_workbook(io.BytesIO(monthly.export_monthly(f["actor"], f["class_id"], "2026-10"))).worksheets
+    assert summary["F3"].value == "待核对" and summary["H5"].value == "待核对"
+    assert summary["E3"].value == 0.5
+    assert [c.value for c in sheet[6][-4:]] == [14, 7, 5, "待核对"]
+    with transaction() as c:
+        execute(c, "UPDATE org_units SET name='观摩组' WHERE id=?", (f["group_id"],))
+    sheet, summary = load_workbook(io.BytesIO(monthly.export_monthly(f["actor"], f["class_id"], "2026-10"))).worksheets
+    assert [c.value for c in sheet[6][-4:]] == [0, 0, 0, "—"]
+    assert summary["H3"].value == summary["H5"].value == "—"
+
+
+def test_monthly_six_natural_weeks_and_partial_last_week():
+    data = {"start": date(2027, 8, 1), "end": date(2027, 8, 31),
+            "days": [date(2027, 8, d) for d in (2, 6, 10, 16, 23, 30, 31)]}
+    weeks = list(monthly._weeks(data))
+    assert len(weeks) == 6 and weeks[0][1] == [] and weeks[-1][1] == [5, 6]
+    assert monthly._counts([], [])[3] == "—"
+
+
+def test_monthly_class_uses_person_days_across_unequal_groups():
+    data = {"class_name": "示例班", "start": date(2026, 12, 1), "end": date(2026, 12, 8),
+            "days": [date(2026, 12, d) for d in (1, 2, 7, 8)], "pending": False, "ignored": 0,
+            "groups": [{"name": "甲组", "members": [{"name": "=示例", "values": ["√", "√", "暂停", "暂停"]}]},
+                       {"name": "乙组", "members": [{"name": "乙", "values": ["×", "×", "√", "√"]},
+                                                  {"name": "丙", "values": ["不在本班", "×", "√", "×"]}]}]}
+    detail, summary = load_workbook(io.BytesIO(monthly.build_workbook(data))).worksheets
+    assert detail["B4"].data_type == "s"
+    assert [summary.cell(i, 5).value for i in (3, 5, 7)] == [1, pytest.approx(3/7), pytest.approx(5/9)]
+    assert summary["C7"].value == pytest.approx(2/5)
+    assert summary["D7"].value == pytest.approx(3/4)
+    assert [c.value for c in detail[7][-4:]] == [9, 4, 5, pytest.approx(5/9)]
