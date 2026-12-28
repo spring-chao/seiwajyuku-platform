@@ -77,7 +77,8 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
             data = dict(subject=subject, action=action, stamp=stamp or time_ns() // 1000, **extra)
             raw = "wecom-staff-v1:" + json.dumps(data, sort_keys=True, separators=(",", ":"))
             sig = (Ed25519PrivateKey.generate() if other else key).sign(raw.encode()).hex()
-            return client.post(prefix+"relay", json=data, headers={"X-Wecom-Signature": sig})
+            endpoint = "operations" if action == "staff_operation" else "relay"
+            return client.post(prefix+endpoint, json=data, headers={"X-Wecom-Signature": sig})
         def change(action, **extra):
             return client.post(prefix+"binding", headers=staff, json=dict(action=action, **extra))
         assert send("pair", other=True).status_code == 401
@@ -92,6 +93,25 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
         staff = {"Authorization": "Bearer " + bind.json()["data"]["access_token"]}
         assert change("bind", code=code).status_code == 200
         assert change("bind", code=code).status_code == 409
+        stamp = time_ns() // 1000
+        assert send("staff_operation", text="测试通知", stamp=stamp).json()["data"]["text"] == "小塾通知测试"
+        assert send("staff_operation", text="测试通知", stamp=stamp).status_code == 403
+        assert send("staff_operation", text="自动初审入塾申请").status_code == 403
+        assert send("staff_operation", text="测试通知", other=True).status_code == 401
+        def grant(status):
+            with transaction() as c:
+                execute(c, "UPDATE employee_authorization_grants SET status=? WHERE employment_id=?",
+                        (status, f["employment_id"]))
+        grant("ACTIVE")
+        command = f"明天10点回访#{f['focal_member_id']}"
+        preview = send("staff_operation", text=command).json()["data"]
+        decision = dict(text="确认办理", proof=preview["proof"], code=preview["code"])
+        grant("REVOKED")
+        assert send("staff_operation", **decision).status_code == 403
+        grant("ACTIVE")
+        assert "已办理" in send("staff_operation", **decision).json()["data"]["text"]
+        assert "已处理" in send("staff_operation", **decision).json()["data"]["text"]
+        grant("REVOKED")
         res = send("contact", name=name)
         assert res.json()["data"]["phone"] == f["focal_phone"]
         assert "no-store" in res.headers["cache-control"]
@@ -104,6 +124,7 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
         assert "phone" not in send("contact", name=name, pick=1).text
         assert send("contact", name=name, pick=1, selection=choices["selection"]).json()["data"]["state"] == "found"
         assert change("unlink").status_code == 200
+        assert send("staff_operation", text="测试通知").status_code == 403
         assert change("bind", code=code).status_code == 409
         assert change("bind", code=send("pair").json()["data"]["code"]).status_code == 200
         with transaction() as c:

@@ -1787,6 +1787,7 @@ def review_enrollment_application(
     decision: str,
     updates: dict[str, Any],
     review_note: str | None,
+    return_detail: bool = True,
 ) -> dict[str, Any]:
     current = _application_row(application_id)
     if not current:
@@ -1997,6 +1998,8 @@ def review_enrollment_application(
                 ),
             },
         )
+    if not return_detail:
+        return {"id": application_id}
     return get_enrollment_application(actor_user_id, application_id)
 
 

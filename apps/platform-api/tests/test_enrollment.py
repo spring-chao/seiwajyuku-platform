@@ -133,6 +133,26 @@ class EnrollmentApplicationTests(unittest.TestCase):
         self.assertEqual(submitted.status_code, 200, submitted.text)
         return fetch_one("SELECT id FROM member_enrollment_applications WHERE phone_hash=?", (phone_hash(phone),))["id"], phone
 
+    def test_assistant_auto_review_only_eligible_and_never_enrolls(self):
+        _, token = self._create_link()
+        for name in ("自动合格", "自动冲突", "自动缺项", "自动同名", "自动同名"):
+            self.assertEqual(self._submit(token, _phone(), name=name).status_code, 200)
+        with transaction() as c:
+            execute(c, "UPDATE member_enrollment_applications SET duplicate_member_risk=1 WHERE name='自动冲突'")
+            execute(c, "UPDATE member_enrollment_applications SET company_products='' WHERE name='自动缺项'")
+        def run():
+            return self.client.post("/api/v1/assistant/operations", headers=self.headers,
+                                    json={"text": "自动初审入塾申请"}).json()["data"]["text"]
+        self.assertIn("初审 1 份，留待人工核对 4 份", run())
+        self.assertIn("初审 0 份", run())
+        for name in ("自动合格", "自动冲突", "自动缺项"):
+            row = fetch_one("SELECT application_status,payment_status,converted_member_id,reviewed_by "
+                            "FROM member_enrollment_applications WHERE name=?", (name,))
+            self.assertEqual(row["application_status"], "APPROVED" if name == "自动合格" else "SUBMITTED")
+            self.assertEqual(row["payment_status"], "UNCONFIRMED")
+            self.assertIsNone(row["converted_member_id"])
+            self.assertEqual(row["reviewed_by"], self.admin_id if name == "自动合格" else None)
+
     def test_referrer_center_suggestion_is_ephemeral_scoped_and_minimal(self):
         application_id, _ = self._visit_application()
         name = 'Synthetic Referrer ' + uuid4().hex[:8]
