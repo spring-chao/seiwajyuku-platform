@@ -14,7 +14,7 @@ from app.services import reading_weekly_export as weekly
 from app.services.audit import write_audit
 from app.services.credit_source_exports import LABELS, _safe_text
 from app.services.learning_org_catalog import class_catalog
-from app.services.learning_requirement_policy import exemption_reason
+from app.services.learning_requirement_policy import compact, exemption_reason
 from app.services.study_meeting_sharing import _region, sharing_dataset
 from app.services.monthly_core_layout import build_workbook
 
@@ -87,6 +87,39 @@ def _source_records(c, ids, first, cutoff):
     return states, shares, ignored
 
 
+def _absence_row(member, class_name, calendar, recorded_days, evidence):
+    """Follow-up only. Observers remain exempt from all participation metrics."""
+    if member['status'] == 'SUSPENDED':
+        return None
+    marks = []
+    workdays = 0
+    for day, workday in calendar:
+        if day not in member['included_days']:
+            marks.append('不在本班')
+        elif workday is None:
+            marks.append('待核对')
+        elif workday:
+            workdays += 1
+            if day.isoformat() not in recorded_days:
+                marks.append('待核对')
+            else:
+                # A late completion overrides a previous incomplete snapshot.
+                marks.append('√' if '是' in evidence[day] else '×')
+        else:
+            marks.append('休息')
+    missed = marks.count('×')
+    if missed <= 5:
+        return None
+    group = member['group_name']
+    normalized = compact(group)
+    if re.fullmatch(r'.+班精进组', normalized):
+        group = normalized[:-3] + '观摩组'
+    completed = marks.count('√')
+    return {'class_name': class_name, 'group_name': group, 'name': _safe_text(member['name']),
+            'days': marks, 'workdays': workdays, 'missed': missed, 'completed': completed,
+            'rate': '待核对' if '待核对' in marks else completed / workdays}
+
+
 def _learning(c, center, first, cutoff):
     ids = {cid for item in center['classes'] for cid in item['related_class_ids']}
     states, shares, ignored = _source_records(c, ids, first, cutoff)
@@ -96,12 +129,21 @@ def _learning(c, center, first, cutoff):
         workday = activity.is_workday(c, day)
         if workday is not False:
             calendar.append((day, workday))
+    by_class = defaultdict(set)
+    for cid, _, day in states:
+        by_class[cid].add(day)
     detail, analyses, abnormal = [], [], []
     for item in center['classes']:
         class_ids = set(item['related_class_ids'])
+        recorded_days = set().union(*(by_class[cid] for cid in class_ids))
         members = weekly._roster(c, class_ids, first, max(first, cutoff))
         grouped = defaultdict(list)
         for member in members:
+            evidence = {day: set().union(*(states.get((cid, member['id'], day.isoformat()), set())
+                                           for cid in class_ids)) for day, _ in calendar}
+            exception = _absence_row(member, item['name'], calendar, recorded_days, evidence)
+            if exception:
+                abnormal.append(exception)
             values = []
             exempt = exemption_reason(member['group_name'], item['name'], metric='reading')
             required = complete = missing = 0
@@ -114,7 +156,7 @@ def _learning(c, center, first, cutoff):
                     values.append(None); missing += 1
                 else:
                     required += 1
-                    seen = set().union(*(states.get((cid, member['id'], day.isoformat()), set()) for cid in class_ids))
+                    seen = evidence[day]
                     value = '√' if seen == {'是'} else '×' if seen == {'否'} else '待核对' if seen else None
                     values.append(value); complete += value == '√'; missing += value in (None, '待核对')
             rate = complete/required if required and not missing else None
@@ -125,9 +167,6 @@ def _learning(c, center, first, cutoff):
                    *values, required if not any(flag is None for _, flag in calendar) else None,
                    complete, failures, rate, 1 if shared else None, note]
             detail.append(row)
-            if failures >= 5 and not exempt:
-                abnormal.append([item['name'], member['group_name'], str(member['member_code']), _safe_text(member['name']),
-                                 failures, missing, rate, note or '来源明确未完成'])
             grouped[member['group_id']].append((member, complete, required, missing, shared))
         for members_in_group in grouped.values():
             required = sum(r[2] for r in members_in_group)
@@ -231,7 +270,7 @@ def export_monthly(actor, center_id, month):
         content = weekly._workbook_bytes(book)
         write_audit(c, actor_user_id=actor, action='learning.monthly_core.export', resource_type='monthly_core_export',
                     org_unit_id=center_id, after={'month':month, 'cutoff':str(cutoff), 'class_ids':sorted(ids),
-                    'member_count':len(learning), 'ledger_count':len(ledger), 'contact_fields':False, 'ledger_write':False})
+                    'member_count':len(learning), 'abnormal_count':len(abnormal), 'ledger_count':len(ledger), 'contact_fields':False, 'ledger_write':False})
         c.commit()
         return content
     finally:
