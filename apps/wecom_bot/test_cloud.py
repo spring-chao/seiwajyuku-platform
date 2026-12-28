@@ -42,6 +42,14 @@ class CloudWorkerTests(IsolatedAsyncioTestCase):
                 self.assertEqual((await client.post("/health/ready")).status_code, 404)
                 self.assertEqual((await client.get("/env")).status_code, 404)
 
+    async def test_pairing_status_checks_live_identity_without_rotating_code(self):
+        key = Ed25519PrivateKey.generate()
+        relay = StaffRelay(key.private_bytes_raw().hex(), "demo", None, operations=True)
+        with patch.object(relay, "signed_post", return_value={"text": "办理帮助"}) as post:
+            self.assertIn("已绑定企微助手", relay.answer("demo", "绑定成功了吗？"))
+            post.assert_called_once_with("demo", "/api/v1/wecom/staff/operations",
+                                         action="staff_operation", text="办理帮助")
+
     async def test_standby_never_starts_bot(self):
         called = asyncio.Event()
         async def probe():
@@ -70,5 +78,6 @@ class CloudWorkerTests(IsolatedAsyncioTestCase):
             relay = StaffRelay(key.private_bytes_raw().hex(), "demo", http, operations=True)
             worker = cloud.worker.Worker("demo", "", None, "", "", http, knowledge_only=True, relay=relay)
             self.assertIn("绑定企微助手", worker.query("demo", "测试通知"))
+            self.assertIn("未能核验", worker.query("demo", "绑定成功了吗"))
             self.assertIn("我是小塾", worker.query("demo", "你好，介绍一下自己"))
             self.assertIn("办理帮助", worker.query("demo", "介绍一下自己"))

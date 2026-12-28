@@ -37,6 +37,14 @@ class StaffRelay:
     def operation(self, uid, text):
         pending = self.pending.pop(uid, None)
         fields = {}
+        status = re.fullmatch(
+            r"(?:请问|帮我查一下|我)?(?:企微|企业微信)?(?:绑定成功了吗|绑定好了吗|绑定了吗|已绑定吗|是否已绑定|绑定状态|查看绑定状态)[?？。!！]*",
+            text,
+        )
+        if status:
+            # Help requires a live bound employee, but has no business permission
+            # prerequisite. Do not renew or consume a user's pending pairing code.
+            text = "办理帮助"
         decision = re.fullmatch(r"(确认|取消)(?:办理)?\s*([0-9]{6})?", text)
         if decision:
             if not pending or pending[0] <= monotonic():
@@ -55,7 +63,7 @@ class StaffRelay:
             data = self.signed_post(uid, "/api/v1/wecom/staff/operations", action="staff_operation",
                                     text=text, **fields)
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 403 and text == "测试通知":
+            if exc.response.status_code == 403 and (status or text == "测试通知"):
                 return ("未能核验专职身份。请私聊发送「绑定」，按提示在小程序首页底部「账号与绑定 → 绑定企微助手」"
                         "完成配对后再试。若已绑定，请核对小程序是否显示「工作人员」。")
             if exc.response.status_code in (401, 403):
@@ -63,6 +71,8 @@ class StaffRelay:
             return "未能确认办理结果，请先在运营平台核对。"
         except httpx.HTTPError:
             return "未能确认办理结果，请先在运营平台核对。"
+        if status:
+            return "已绑定企微助手，专职身份核验通过。可以发送「办理帮助」查看可用操作。"
         if "proof" in data:
             if len(self.pending) >= 1024:
                 self.pending.pop(next(iter(self.pending)))
