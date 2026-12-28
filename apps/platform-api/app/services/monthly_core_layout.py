@@ -185,23 +185,24 @@ def _analysis(layout, ws, center, calendar, rows, weeks, month):
     ws.freeze_panes='B4'; ws.print_title_rows='1:3'
 
 
-def _abnormal(layout, ws, calendar, learning, abnormal, month):
-    keys={(r[0],r[2]) for r in abnormal}; groups=defaultdict(list)
-    for member in learning:
-        if (member[0],member[2]) in keys: groups[member[0]].append(member)
+def _abnormal(layout, ws, calendar, abnormal, month):
+    groups=defaultdict(list)
+    for member in abnormal:
+        groups[member["class_name"]].append(member)
     if not groups: groups['学习异常人员']=[]
     top=1
     for name,members in groups.items():
         end=len(calendar)+6
-        layout.merge(ws,top,1,top,end,f'{name}{month}月读卡数据统计',(1,1))
-        for c,label in enumerate(['姓名','日期',*[d for d,_ in calendar],'应打卡数','未打卡数','实际打卡数','月度打卡率'],1):
+        layout.merge(ws,top,1,top,end,f'{name} {month}月未打卡超过5天（含观摩组）',(1,1))
+        for c,label in enumerate(['姓名','小组',*[d for d,_ in calendar],'统计工作日','未打卡数','实际打卡数','月度打卡率'],1):
             layout.cell(ws,top+1,c,label,(2,min(c,26)))
         for i,(day,_) in enumerate(calendar,3): layout.cell(ws,top+2,i,'周'+'一二三四五六日'[day.weekday()],(3,3))
         for r,member in enumerate(members,top+3):
-            values=[member[3],None,*member[4:4+len(calendar)],member[-6],member[-4],member[-5],member[-3]]
+            values=[member["name"],member["group_name"],*member["days"],member["workdays"],
+                    member["missed"],member["completed"],member["rate"]]
             for c,value in enumerate(values,1): layout.cell(ws,r,c,value,(4,min(c,26)),c==end)
         top+=max(1,len(members))+5
-    ws.column_dimensions['A'].width=18; ws.freeze_panes='C4'; ws.print_title_rows='1:3'
+    ws.column_dimensions['A'].width=18; ws.column_dimensions['B'].width=26; ws.freeze_panes='C4'; ws.print_title_rows='1:3'
 
 
 def _activities(layout, ws, center, activities):
@@ -290,10 +291,15 @@ def build_workbook(center, month, cutoff, calendar, learning, abnormal, activiti
     layout=Layout(); month_number=int(month[5:])
     ws=layout.sheet('学习数据'); weeks=_learning(layout,ws,calendar,learning,month_number)
     _analysis(layout,layout.sheet('学习分析'),center,calendar,learning,weeks,month_number)
-    _abnormal(layout,layout.sheet('学习异常人员'),calendar,learning,abnormal,month_number)
+    _abnormal(layout,layout.sheet('学习异常人员'),calendar,abnormal,month_number)
     _activities(layout,layout.sheet('活动数据'),center,activities)
     _meetings(layout,layout.sheet('小组学习会数据'),center,month_number,meetings)
     _credits(layout,layout.sheet('学分明细','学分'),center,month_number,learning,ledger)
     for ws in layout.book:
+        if ws.title == '学习异常人员':
+            layout.note(ws, f'{center}　{month} 截至{cutoff}。当月在班工作日累计未打卡满6天列入，含观摩组。'
+                        '当天本班有读书来源、本人无完成记录记×，全班无来源或日历不全标待核对，不计缺卡。'
+                        '带班级前缀的精进组在本表显示为观摩组，仅供跟进，不计入参与率。')
+            continue
         layout.note(ws,f'{center}　统计月份：{month}，截至{cutoff}；仅含当前授权班级。空白为资料不足或未提供，来源明确未打卡标×并标黄。轮值分享、历史月份学分和无法匹配模板课程的资料留空。')
     return layout.book
