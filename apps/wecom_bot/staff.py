@@ -37,6 +37,14 @@ class StaffRelay:
     def operation(self, uid, text):
         pending = self.pending.pop(uid, None)
         fields = {}
+        status = re.fullmatch(
+            r"(?:请问|帮我查一下|我)?(?:企微|企业微信)?(?:绑定成功了吗|绑定好了吗|绑定了吗|已绑定吗|是否已绑定|绑定状态|查看绑定状态)[?？。!！]*",
+            text,
+        )
+        if status:
+            # Help requires a live bound employee, but has no business permission
+            # prerequisite. Do not renew or consume a user's pending pairing code.
+            text = "办理帮助"
         decision = re.fullmatch(r"(确认|取消)(?:办理)?\s*([0-9]{6})?", text)
         if decision:
             if not pending or pending[0] <= monotonic():
@@ -55,7 +63,7 @@ class StaffRelay:
             data = self.signed_post(uid, "/api/v1/wecom/staff/operations", action="staff_operation",
                                     text=text, **fields)
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 403 and text == "测试通知":
+            if exc.response.status_code == 403 and (status or text == "测试通知"):
                 return ("未能核验专职身份。请私聊发送「绑定」，按提示在小程序首页底部「账号与绑定 → 绑定企微助手」"
                         "完成配对后再试。若已绑定，请核对小程序是否显示「工作人员」。")
             if exc.response.status_code in (401, 403):
@@ -63,6 +71,8 @@ class StaffRelay:
             return "未能确认办理结果，请先在运营平台核对。"
         except httpx.HTTPError:
             return "未能确认办理结果，请先在运营平台核对。"
+        if status:
+            return "已绑定企微助手，专职身份核验通过。可以发送「办理帮助」查看可用操作。"
         if "proof" in data:
             if len(self.pending) >= 1024:
                 self.pending.pop(next(iter(self.pending)))
@@ -76,10 +86,16 @@ class StaffRelay:
             if reply is not None:
                 return reply
         choice = self.choices.pop(uid, None)
-        if text in ("绑定", "绑定企微", "绑定助手", "绑定企微助手", "绑定专职身份"):
+        pairing = re.sub(r"[\s，,。！!？?]", "", text)
+        if pairing in ("绑定", "绑定企微", "绑定助手", "绑定企微助手", "绑定专职身份") or re.fullmatch(
+            r"(?:你好|小塾)?(?:请问|请|帮我|麻烦)?(?:给我|发我|发给我|给我发|我要|我想要)?"
+            r"(?:如何|怎么|在哪|在哪里)?(?:重新)?(?:获取|生成|申请|领取|发送|发)?(?:一下|一个)?"
+            r"(?:企微|企业微信)?(?:12位|十二位)?(?:配对码|绑定码)(?:怎么获取|如何获取|在哪里|在哪|怎么拿|怎么获得|发我|给我)?",
+            pairing,
+        ):
             data = self.request(uid, "pair")
             if data["state"] == "bound":
-                return "已绑定专职身份。可以直接问「张三学长的电话是多少」。"
+                return "已绑定专职身份，无需配对码。可以发送「测试通知」验证。"
             return ("本人配对码（5 分钟有效，请勿转发）\n" + data["code"] +
                     "\n打开小程序首页 → 账号与绑定 → 绑定企微助手，输入配对码。请仅绑定本人账号。")
         if text in ("解绑企微", "解除企微绑定", "解绑助手"):

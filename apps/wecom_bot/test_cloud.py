@@ -11,6 +11,22 @@ from .staff import StaffRelay
 
 
 class CloudWorkerTests(IsolatedAsyncioTestCase):
+    async def test_pairing_words_stay_in_private_relay(self):
+        key = Ed25519PrivateKey.generate()
+        relay = StaffRelay(key.private_bytes_raw().hex(), "demo", None, operations=True)
+        with patch.object(relay, "request", return_value={"state": "pair", "code": "ABCDEFGH2345"}) as pair:
+            for q in ("绑定", "配对码", "获取配对码", "12位配对码怎么获取？", "请发我一个配对码", "重新获取绑定码"):
+                reply = relay.answer("demo", q)
+                self.assertIn("ABCDEFGH2345", reply)
+                self.assertIn("5 分钟", reply)
+                pair.assert_called_once_with("demo", "pair")
+                pair.reset_mock()
+            for q in ("不要绑定", "配对码ABCDEFGH2345", "解绑", "别给我配对码", "配对码能转发吗"):
+                self.assertIsNone(relay.answer("demo", q))
+            pair.assert_not_called()
+            pair.return_value = {"state": "bound"}
+            self.assertIn("无需配对码", relay.answer("demo", "配对码"))
+
     async def test_health_is_not_a_bot_endpoint(self):
         ready = asyncio.Event()
         async with await asyncio.start_server(
@@ -25,6 +41,14 @@ class CloudWorkerTests(IsolatedAsyncioTestCase):
                 self.assertEqual((res.status_code, res.content), (200, b""))
                 self.assertEqual((await client.post("/health/ready")).status_code, 404)
                 self.assertEqual((await client.get("/env")).status_code, 404)
+
+    async def test_pairing_status_checks_live_identity_without_rotating_code(self):
+        key = Ed25519PrivateKey.generate()
+        relay = StaffRelay(key.private_bytes_raw().hex(), "demo", None, operations=True)
+        with patch.object(relay, "signed_post", return_value={"text": "办理帮助"}) as post:
+            self.assertIn("已绑定企微助手", relay.answer("demo", "绑定成功了吗？"))
+            post.assert_called_once_with("demo", "/api/v1/wecom/staff/operations",
+                                         action="staff_operation", text="办理帮助")
 
     async def test_standby_never_starts_bot(self):
         called = asyncio.Event()
@@ -54,5 +78,6 @@ class CloudWorkerTests(IsolatedAsyncioTestCase):
             relay = StaffRelay(key.private_bytes_raw().hex(), "demo", http, operations=True)
             worker = cloud.worker.Worker("demo", "", None, "", "", http, knowledge_only=True, relay=relay)
             self.assertIn("绑定企微助手", worker.query("demo", "测试通知"))
+            self.assertIn("未能核验", worker.query("demo", "绑定成功了吗"))
             self.assertIn("我是小塾", worker.query("demo", "你好，介绍一下自己"))
             self.assertIn("办理帮助", worker.query("demo", "介绍一下自己"))
