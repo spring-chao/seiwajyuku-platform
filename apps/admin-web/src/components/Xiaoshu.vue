@@ -11,6 +11,7 @@ import {
 import { menuActions } from "@/utils/xiaoshu.mjs";
 import { businessTools } from "@/api/xiaoshu-business";
 import { businessQuestions } from "@/utils/xiaoshu-business.mjs";
+import { operationRequest } from "@/utils/xiaoshu-operations.mjs";
 import { respond } from "@/utils/xiaoshu-agent.mjs";
 import { preferences } from "@/utils/xiaoshu-memory.mjs";
 import { searchPublic } from "@/utils/xiaoshu-web.mjs";
@@ -100,6 +101,12 @@ type Turn = {
   follow?: string[];
 };
 const turns = ref<Turn[]>([]);
+const pending = ref<{ proof: string; code: string }>();
+const canOperate = computed(() =>
+  ["members:manage", "followups:manage", "enrollment:review"].some(p =>
+    user.permissions.includes(p)
+  )
+);
 const visible = ref(false),
   busy = ref(false),
   draft = ref("");
@@ -147,6 +154,7 @@ function clear() {
   connection?.abort();
   epoch++;
   turns.value = [];
+  pending.value = undefined;
   draft.value = "";
   busy.value = false;
 }
@@ -239,122 +247,164 @@ async function ask(value: string) {
     { question: label, text: "正在查找…" }
   ];
   nextTick(scrollEnd);
+  const operation = operationRequest(question, pending.value);
+  pending.value = undefined;
   let result;
   try {
-    const access =
-      signed.value && user.permissions.includes("members:read")
+    if (operation) {
+      if (!signed.value) {
+        result = { text: "请登录运营后台办理。" };
+      } else if (/[0-9]{11}|密码|验证码|身份证/.test(question)) {
+        result = { text: "请用姓名或学员ID办理，勿发送敏感资料。" };
+      } else {
+        const me = await getCurrentUser();
+        if (
+          !me.success ||
+          me.data.username !== user.username ||
+          ticket !== epoch
+        )
+          throw Error();
+        const { data } = await http.request<{
+          data: { text: string; proof?: string; code?: string };
+        }>("post", "/api/v1/assistant/operations", {
+          data: operation,
+          timeout: 60000
+        });
+        if (ticket !== epoch) return;
+        if (data.proof && data.code)
+          pending.value = { proof: data.proof, code: data.code };
+        result = {
+          source: pending.value ? "办理预览 · 5 分钟内有效" : "业务办理",
+          text: data.text
+        };
+      }
+    } else {
+      const access =
+        signed.value && user.permissions.includes("members:read")
+          ? {
+              async catalog() {
+                const res = await getMemberOrgCatalog();
+                if (!res.success || ticket !== epoch) throw Error();
+                return res.data;
+              },
+              async count(params: MemberListParams) {
+                if (ticket !== epoch) throw Error();
+                // The roster endpoint requires pagination. Project the smallest page to a scalar immediately.
+                const { success, data } = await getMembers({
+                  ...params,
+                  page: 1,
+                  page_size: 1
+                });
+                if (
+                  !success ||
+                  data.scope?.keyword ||
+                  [
+                    "status",
+                    "shuku_org_unit_id",
+                    "management_org_unit_id",
+                    "class_org_unit_id",
+                    "group_org_unit_id"
+                  ].some(
+                    key => (data.scope?.[key] ?? undefined) !== params[key]
+                  )
+                )
+                  throw Error();
+                return params.status === "ACTIVE"
+                  ? data.summary.active_count
+                  : data.pagination.total;
+              }
+            }
+          : undefined;
+      const tools = signed.value
         ? {
-            async catalog() {
-              const res = await getMemberOrgCatalog();
-              if (!res.success || ticket !== epoch) throw Error();
-              return res.data;
-            },
-            async count(params: MemberListParams) {
-              if (ticket !== epoch) throw Error();
-              // The roster endpoint requires pagination. Project the smallest page to a scalar immediately.
-              const { success, data } = await getMembers({
-                ...params,
-                page: 1,
-                page_size: 1
-              });
+            business: businessTools(() => signed.value && ticket === epoch),
+            today: chinaDate(),
+            can: (p: string) => user.permissions.includes(p),
+            catalog: access?.catalog,
+            async memory() {
+              const me = await getCurrentUser();
               if (
-                !success ||
-                data.scope?.keyword ||
-                [
-                  "status",
-                  "shuku_org_unit_id",
-                  "management_org_unit_id",
-                  "class_org_unit_id",
-                  "group_org_unit_id"
-                ].some(key => (data.scope?.[key] ?? undefined) !== params[key])
+                !me.success ||
+                me.data.username !== user.username ||
+                ticket !== epoch
               )
                 throw Error();
-              return params.status === "ACTIVE"
-                ? data.summary.active_count
-                : data.pagination.total;
+              const store = preferences(window.localStorage, me.data.id);
+              return {
+                ...store,
+                change: (patch: unknown) => {
+                  if (ticket !== epoch) throw Error();
+                  store.change(patch);
+                }
+              };
+            },
+            async explain(data: {
+              topic: string;
+              task: string;
+              style: string;
+            }) {
+              if (ticket !== epoch) throw Error();
+              const res = await http.request<{ data: { answer: string } }>(
+                "post",
+                "/api/v1/knowledge/explain",
+                { data, timeout: 21000 }
+              );
+              return res.data.answer;
+            },
+            async birthdays(year: number, month: number) {
+              if (ticket !== epoch) throw Error();
+              const { success, data } = await getOperationsSnapshot({
+                year,
+                month,
+                birthday_month: month
+              });
+              if (!success || ticket !== epoch) throw Error();
+              return {
+                period: data.period,
+                birthday_members: data.birthday_members
+              };
+            },
+            async brief(year: number, month: number) {
+              if (ticket !== epoch) throw Error();
+              return (
+                await http.request<{ data: unknown }>(
+                  "get",
+                  "/api/v1/knowledge/operations-brief",
+                  { params: { year, month } }
+                )
+              ).data;
+            },
+            async credits() {
+              if (ticket !== epoch) throw Error();
+              return (await getCreditLedgerOverview()).data;
+            },
+            async sessions(ym: string) {
+              if (ticket !== epoch) throw Error();
+              return (await getAttendanceActivityRows(ym)).data;
+            },
+            async renewals(year: number) {
+              if (ticket !== epoch) throw Error();
+              return (await getRenewalOverview(year)).data;
             }
           }
         : undefined;
-    const tools = signed.value
-      ? {
-          business: businessTools(() => signed.value && ticket === epoch),
-          today: chinaDate(),
-          can: (p: string) => user.permissions.includes(p),
-          catalog: access?.catalog,
-          async memory() {
-            const me = await getCurrentUser();
-            if (
-              !me.success ||
-              me.data.username !== user.username ||
-              ticket !== epoch
-            )
-              throw Error();
-            const store = preferences(window.localStorage, me.data.id);
-            return {
-              ...store,
-              change: (patch: unknown) => {
-                if (ticket !== epoch) throw Error();
-                store.change(patch);
-              }
-            };
-          },
-          async explain(data: { topic: string; task: string; style: string }) {
-            if (ticket !== epoch) throw Error();
-            const res = await http.request<{ data: { answer: string } }>(
-              "post",
-              "/api/v1/knowledge/explain",
-              { data, timeout: 21000 }
-            );
-            return res.data.answer;
-          },
-          async birthdays(year: number, month: number) {
-            if (ticket !== epoch) throw Error();
-            const { success, data } = await getOperationsSnapshot({
-              year,
-              month,
-              birthday_month: month
-            });
-            if (!success || ticket !== epoch) throw Error();
-            return {
-              period: data.period,
-              birthday_members: data.birthday_members
-            };
-          },
-          async brief(year: number, month: number) {
-            if (ticket !== epoch) throw Error();
-            return (
-              await http.request<{ data: unknown }>(
-                "get",
-                "/api/v1/knowledge/operations-brief",
-                { params: { year, month } }
-              )
-            ).data;
-          },
-          async credits() {
-            if (ticket !== epoch) throw Error();
-            return (await getCreditLedgerOverview()).data;
-          },
-          async sessions(ym: string) {
-            if (ticket !== epoch) throw Error();
-            return (await getAttendanceActivityRows(ym)).data;
-          },
-          async renewals(year: number) {
-            if (ticket !== epoch) throw Error();
-            return (await getRenewalOverview(year)).data;
-          }
-        }
-      : undefined;
-    result = await respond(question, {
-      actions: actions.value,
-      current: current.value,
-      load,
-      access,
-      tools,
-      previous
-    });
-  } catch {
+      result = await respond(question, {
+        actions: actions.value,
+        current: current.value,
+        load,
+        access,
+        tools,
+        previous
+      });
+    }
+  } catch (err) {
+    const status = (err as { response?: { status?: number } }).response?.status;
     result = {
-      text: "暂时无法读取公开资料。请稍后重试，仍可在这里查找功能入口。"
+      text: operation
+        ? status === 403
+          ? "没有当前操作权限或超出授权范围。"
+          : "未能确认办理结果，请先在业务页面核对。"
+        : "暂时无法读取公开资料。请稍后重试，仍可在这里查找功能入口。"
     };
   }
   if (ticket !== epoch) return;
@@ -451,6 +501,14 @@ async function ask(value: string) {
             </button>
           </div>
           <template v-if="i === turns.length - 1">
+            <template v-if="pending">
+              <button class="follow" :disabled="busy" @click="ask('确认办理')">
+                确认办理
+              </button>
+              <button class="follow" :disabled="busy" @click="ask('取消办理')">
+                取消办理
+              </button>
+            </template>
             <button
               v-for="q in t.follow"
               :key="q"
@@ -465,6 +523,9 @@ async function ask(value: string) {
       <footer>
         <div v-if="signed" class="tool-row">
           <button :disabled="busy" @click="ask('查业务')">查业务</button>
+          <button v-if="canOperate" :disabled="busy" @click="ask('办理帮助')">
+            办业务
+          </button>
           <button :disabled="busy" @click="beginSearch">联网查询</button>
           <button :disabled="busy" @click="ask('查看记忆')">个人记忆</button>
           <button :disabled="busy" @click="ask('运营统计')">运营统计</button>
@@ -719,11 +780,12 @@ footer small {
 }
 .tool-row {
   display: flex;
-  gap: 7px;
+  gap: 5px;
+  flex-wrap: wrap;
   margin-bottom: 10px;
 }
 .tool-row button {
-  flex: 1;
+  flex: 1 0 58px;
   font-size: 13px;
   border-radius: 18px;
   background: #faf0e9;

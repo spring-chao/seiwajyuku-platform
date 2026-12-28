@@ -4,15 +4,18 @@ import json
 import re
 from time import time_ns, monotonic
 
+import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 class StaffRelay:
-    def __init__(self, key, bot_id, http):
+    def __init__(self, key, bot_id, http, *, operations=False):
         self.key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(key))
         self.http = http
         self.bot_id = bot_id
         self.choices = {}
+        self.operations = operations
+        self.pending = {}
 
     def request(self, uid, action, **fields):
         return self.signed_post(uid, "/api/v1/wecom/staff/relay", action=action, **fields)
@@ -26,11 +29,49 @@ class StaffRelay:
         payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
         signature = self.key.sign(("wecom-staff-v1:" + payload).encode()).hex()
         res = self.http.post(path, json=body, follow_redirects=False,
+                             timeout=60 if fields.get('action') == 'staff_operation' else self.http.timeout,
                              headers={"X-Wecom-Signature": signature})
         res.raise_for_status()
         return res.json()["data"]
 
+    def operation(self, uid, text):
+        pending = self.pending.pop(uid, None)
+        fields = {}
+        decision = re.fullmatch(r"(确认|取消)(?:办理)?\s*([0-9]{6})?", text)
+        if decision:
+            if not pending or pending[0] <= monotonic():
+                return "没有有效预览，请重新发起。"
+            if decision[1] == "确认" and decision[2] != pending[2]:
+                return "确认码不匹配，未执行。请重新发起。"
+            text = decision[1] + "办理"
+            fields = {"proof": pending[1], "code": pending[2]}
+        elif not (text in ("自动初审入塾申请", "办理帮助", "测试通知")
+                  or re.search(r"调到|调整到|转到|调至|转入|调整为|改到|(?:回访|跟进)(?:时间)?改为|(?:点|:\d\d|：\d\d)\s*(?:回访|跟进)|(?:创建|安排)(?:回访|跟进)任务|记录.*(?:接通|改约)", text)):
+            return None
+        self.choices.pop(uid, None)
+        if len(text) > 120 or re.search(r"1[3-9]\d{9}|密码|验证码|身份证", text):
+            return "请用姓名或学员ID办理，勿发送敏感资料。"
+        try:
+            data = self.signed_post(uid, "/api/v1/wecom/staff/operations", action="staff_operation",
+                                    text=text, **fields)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403):
+                return "请核对企微绑定、在岗状态和操作权限。"
+            return "未能确认办理结果，请先在运营平台核对。"
+        except httpx.HTTPError:
+            return "未能确认办理结果，请先在运营平台核对。"
+        if "proof" in data:
+            if len(self.pending) >= 1024:
+                self.pending.pop(next(iter(self.pending)))
+            self.pending[uid] = (monotonic() + 300, data["proof"], data["code"])
+            return data["text"] + "\n5分钟内回复「确认 " + data["code"] + "」，或回复「取消」。"
+        return data["text"]
+
     def answer(self, uid, text):
+        if self.operations:
+            reply = self.operation(uid, text)
+            if reply is not None:
+                return reply
         choice = self.choices.pop(uid, None)
         if text in ("绑定", "绑定企微", "绑定助手", "绑定企微助手", "绑定专职身份"):
             data = self.request(uid, "pair")

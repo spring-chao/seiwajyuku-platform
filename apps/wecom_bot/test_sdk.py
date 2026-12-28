@@ -18,6 +18,51 @@ from .worker import SafeLogger, Worker, main
 
 
 class WeComSmokeTest(IsolatedAsyncioTestCase):
+    async def test_signed_staff_operations_only_in_origin_private_chat(self):
+        from .staff import StaffRelay
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        requests, replies = [], []
+        def api(req):
+            self.assertEqual(req.url.path, "/api/v1/wecom/staff/operations")
+            body = json.loads(req.content)
+            raw = "wecom-staff-v1:" + json.dumps(body, sort_keys=True, separators=(",", ":"))
+            key.public_key().verify(bytes.fromhex(req.headers["X-Wecom-Signature"]), raw.encode())
+            self.assertEqual(body["action"], "staff_operation")
+            requests.append(body)
+            if body["text"] == "自动初审入塾申请":
+                return httpx.Response(403)
+            if body["text"] == "测试通知":
+                data = {"text": "小塾通知测试"}
+            elif body["text"] in ("确认办理", "取消办理"):
+                self.assertEqual(body["proof"], "demo")
+                self.assertEqual(body["code"], "012345")
+                data = {"text": body["text"] + "成功"}
+            else:
+                data = {"text": "尚未提交", "proof": "demo", "code": "012345"}
+            return httpx.Response(200, json={"success": True, "data": data})
+        async def send(frame, stream, content, finish, **kw):
+            if finish:
+                replies.append((frame["body"]["from"]["userid"], content))
+        with httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(api)) as http:
+            relay = StaffRelay(key.private_bytes_raw().hex(), "bot", http, operations=True)
+            worker = Worker("bot", "", None, "", "", http, knowledge_only=True, managed_knowledge=True, relay=relay)
+            cmd = "把张三调到二组"
+            messages = ["测试通知", "测试通知", cmd, "确认 012345", "取消", cmd, "确认 000000",
+                        cmd, "确认 012345", "自动初审入塾申请"]
+            for i, q in enumerate(messages):
+                await worker.handle({"body":{"chattype":"group" if i == 0 else "single", "msgtype":"text",
+                                     "aibotid":"bot", "from":{"userid":"other" if i == 3 else "demo"},
+                                     "msgid":str(i), "text":{"content":q}}}, send)
+        self.assertEqual(replies[0], ("demo", "小塾通知测试"))
+        self.assertIn("确认 012345", replies[1][1])
+        self.assertIn("没有有效", replies[2][1])
+        self.assertIn("不匹配", replies[5][1])
+        self.assertIn("权限", replies[-1][1])
+        self.assertEqual([r["text"] for r in requests],
+                         ["测试通知", cmd, "取消办理", cmd, cmd, "确认办理", "自动初审入塾申请"])
+        self.assertEqual(len({r["subject"] for r in requests}), 1)
+
     async def test_price_to_application_code_in_private_stream(self):
         import base64
         from .staff import StaffRelay

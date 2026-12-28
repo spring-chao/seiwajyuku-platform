@@ -197,7 +197,7 @@ function directory(q, actions, tools) {
     source: "业务查询",
     text: all
       ? "想查哪一类？选一个分类看可直接提问的例子。"
-      : "点问题就能查询。小塾只读数据，办理业务请到对应页面确认。",
+      : "点问题就能查询。输入“办理帮助”查看可办理的业务。",
     follow: all ? follow : [...follow, "查业务"]
   };
 }

@@ -277,7 +277,13 @@ async def main():
     from aibot import WSClient, WSClientOptions
 
     bot_id = required("WECOM_BOT_ID")
+    staff_mode = os.getenv("WECOM_SIGNED_STAFF_MODE") == "true"
     knowledge_only = os.getenv("WECOM_KNOWLEDGE_ONLY") == "true"
+    if staff_mode:
+        if knowledge_only or not os.getenv("WECOM_SIGNING_KEY") or os.getenv("WECOM_BINDINGS_FILE"):
+            raise SystemExit("专职私聊模式需要独立的已登记签名通道")
+        # Use the public knowledge fallback and never start the development Agent client.
+        knowledge_only = True
     public_only = knowledge_only and not os.getenv("WECOM_BINDINGS_FILE")
     corp_id = "" if public_only else required("WECOM_CORP_ID")
     base = httpx.URL(required("WECOM_PLATFORM_URL"))
@@ -311,7 +317,7 @@ async def main():
         relay = None
         if knowledge_only and os.getenv("WECOM_SIGNING_KEY"):
             from .staff import StaffRelay
-            relay = StaffRelay(os.environ.pop("WECOM_SIGNING_KEY"), bot_id, http)
+            relay = StaffRelay(os.environ.pop("WECOM_SIGNING_KEY"), bot_id, http, operations=staff_mode)
         worker = Worker(
             bot_id, corp_id, path, "" if knowledge_only else required("AGENT_CLIENT_ID"),
             "" if knowledge_only else required("AGENT_CLIENT_SECRET"),
