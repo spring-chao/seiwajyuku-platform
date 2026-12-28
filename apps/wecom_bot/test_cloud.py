@@ -11,6 +11,22 @@ from .staff import StaffRelay
 
 
 class CloudWorkerTests(IsolatedAsyncioTestCase):
+    async def test_pairing_words_stay_in_private_relay(self):
+        key = Ed25519PrivateKey.generate()
+        relay = StaffRelay(key.private_bytes_raw().hex(), "demo", None, operations=True)
+        with patch.object(relay, "request", return_value={"state": "pair", "code": "ABCDEFGH2345"}) as pair:
+            for q in ("绑定", "配对码", "获取配对码", "12位配对码怎么获取？", "请发我一个配对码", "重新获取绑定码"):
+                reply = relay.answer("demo", q)
+                self.assertIn("ABCDEFGH2345", reply)
+                self.assertIn("5 分钟", reply)
+                pair.assert_called_once_with("demo", "pair")
+                pair.reset_mock()
+            for q in ("不要绑定", "配对码ABCDEFGH2345", "解绑", "别给我配对码", "配对码能转发吗"):
+                self.assertIsNone(relay.answer("demo", q))
+            pair.assert_not_called()
+            pair.return_value = {"state": "bound"}
+            self.assertIn("无需配对码", relay.answer("demo", "配对码"))
+
     async def test_health_is_not_a_bot_endpoint(self):
         ready = asyncio.Event()
         async with await asyncio.start_server(
