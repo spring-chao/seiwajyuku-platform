@@ -1,3 +1,4 @@
+import { businessAnswer } from "./xiaoshu-business.mjs";
 import { birthdayAnswer } from "./xiaoshu-birthday.mjs";
 import { answer } from "./xiaoshu.mjs";
 import { metricAnswer } from "./xiaoshu-metrics.mjs";
@@ -88,6 +89,13 @@ export async function respond(
         "异常分析"
       ]
     };
+  const business = await businessAnswer(input, {
+    actions,
+    current,
+    tools,
+    previous
+  });
+  if (business) return business;
   const prompt = lesson(input, previous?.topic);
   let prefs = {};
   if (
@@ -148,8 +156,8 @@ export async function respond(
   );
   if (tools && result.text?.startsWith("我还没找到准确答案")) {
     return {
-      text: "还没有匹配到这个问题。查业务可选运营统计，查公开资料请说“联网查”加关键词。",
-      follow: ["运营统计", "联网查询", "查看记忆"]
+      text: "还没有匹配到这个问题。点「查业务」看看可查的事项，查公开资料请说“联网查”加关键词。",
+      follow: ["查业务", "运营统计", "联网查询"]
     };
   }
   return result;

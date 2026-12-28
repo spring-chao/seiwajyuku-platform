@@ -1,6 +1,46 @@
 import { countAnswer } from "./xiaoshu-count.mjs";
 // Only use the permission-filtered menu tree. Do not inspect page forms or route parameters.
 const guides = {
+  "data-overview": [
+    "数据概览|运营日程",
+    "在运营日程里核对班会、课程和生日。可以直接问小塾“本周有哪些班会”。"
+  ],
+  "mp-entry": [
+    "经营数据|经营填报",
+    "选择年度计划、月份和分中心，核对目标、预计与实际值。修改前先确认填写范围。"
+  ],
+  reflections: [
+    "优秀检视|检视集",
+    "按分中心、班级和年度筛选检视，打开对应文章核对内容。"
+  ],
+  "learning-plan-review": [
+    "三年学习计划审核",
+    "逐项核对检查点和来源，确认后再提交审核。"
+  ],
+  "learning-credit-settlements": [
+    "学分结算|学分入账",
+    "按状态查看结算批次，先核对预演结果和阻塞项，再按权限处理。"
+  ],
+  "credit-readiness": [
+    "学分上线准备",
+    "核对存储和规则准备状态，变更仍需单独审批。"
+  ],
+  "class-learning-plans": [
+    "班级学习计划",
+    "查看班级健康状态，按班级核对计划绑定和当前学习进度。"
+  ],
+  "learning-plan-group-meetings": [
+    "学习计划配置",
+    "查看学习任务和课程配置，核对版本及审核状态。"
+  ],
+  "staff-management": [
+    "专职人员|员工管理",
+    "按部门和岗位筛选专职人员，任职与权限在详情中核实。"
+  ],
+  "volunteer-management": [
+    "志工管理|志工任职",
+    "按服务组织、岗位和状态核对任职，同一位学长可能有多个岗位。"
+  ],
   dashboard: [
     "今日行动|待办|待处理",
     "先看「待处理」，按服务事项打开详情。处理后可在「已完成」中核对。"

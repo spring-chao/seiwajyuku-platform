@@ -9,6 +9,8 @@ import {
   type MemberListParams
 } from "@/api/seiwajyuku";
 import { menuActions } from "@/utils/xiaoshu.mjs";
+import { businessTools } from "@/api/xiaoshu-business";
+import { businessQuestions } from "@/utils/xiaoshu-business.mjs";
 import { respond } from "@/utils/xiaoshu-agent.mjs";
 import { preferences } from "@/utils/xiaoshu-memory.mjs";
 import { searchPublic } from "@/utils/xiaoshu-web.mjs";
@@ -44,6 +46,14 @@ const current = computed(() => actions.value.find(a => a.path === route.path));
 const suggestions = computed(() => {
   const related = actions.value.filter(a => a.path !== route.path && a.tip);
   const local = current.value?.tip ? ["这页怎么用？"] : [];
+  if (signed.value && current.value) {
+    const [example] = businessQuestions(
+      actions.value,
+      { can: (permission: string) => user.permissions.includes(permission) },
+      current.value.path
+    );
+    if (example) local.push(example);
+  }
   if (signed.value && user.permissions.includes("plans:read"))
     local.push("今天生日有哪些");
   if (current.value?.path === "/operations/members") {
@@ -73,6 +83,7 @@ type Turn = {
     excerpt: string;
   }>;
   more?: string;
+  businessContext?: Record<string, unknown>;
   birthdayContext?: {
     when: string;
     id?: string;
@@ -266,6 +277,7 @@ async function ask(value: string) {
         : undefined;
     const tools = signed.value
       ? {
+          business: businessTools(() => signed.value && ticket === epoch),
           today: chinaDate(),
           can: (p: string) => user.permissions.includes(p),
           catalog: access?.catalog,
@@ -452,6 +464,7 @@ async function ask(value: string) {
       </div>
       <footer>
         <div v-if="signed" class="tool-row">
+          <button :disabled="busy" @click="ask('查业务')">查业务</button>
           <button :disabled="busy" @click="beginSearch">联网查询</button>
           <button :disabled="busy" @click="ask('查看记忆')">个人记忆</button>
           <button :disabled="busy" @click="ask('运营统计')">运营统计</button>

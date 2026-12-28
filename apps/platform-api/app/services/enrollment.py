@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 
+from app.core.business_time import business_date_sql
 from app.core.privacy import decrypt_text, encrypt_text, protected_phone
 from app.core.security import create_token, decode_token
 from app.core.settings import get_settings
@@ -1434,6 +1435,28 @@ def _scope_condition(actor_user_id: int) -> tuple[str, tuple[Any, ...]]:
             f"OR {condition})"
         )
     return f" AND {condition}", params
+
+
+def application_counts(actor_user_id: int, start: date | None = None, end: date | None = None) -> dict[str, int]:
+    """Use list visibility and workflow priority without loading contact fields."""
+    where, params = _scope_condition(actor_user_id)
+    if start and end:
+        where += f" AND {business_date_sql('a.created_at')} BETWEEN ? AND ?"
+        params = (*params, start.isoformat(), end.isoformat())
+    rows = fetch_all(
+        "SELECT a.application_status, a.payment_status, a.org_unit_id, COUNT(*) AS n "
+        "FROM member_enrollment_applications a WHERE 1=1" + where
+        + " GROUP BY a.application_status, a.payment_status, a.org_unit_id",
+        params,
+    )
+    counts = {key: 0 for key in ("TOTAL", "PENDING_REVIEW", "PENDING_PAYMENT",
+                                "PENDING_CENTER", "PENDING_ENROLLMENT")}
+    for row in rows:
+        counts["TOTAL"] += int(row["n"])
+        status = _computed_status(row)
+        if status in counts:
+            counts[status] += int(row["n"])
+    return counts
 
 
 def list_enrollment_applications(

@@ -239,7 +239,7 @@ async def mcp_transport_security_guard(request: Request, call_next):
 
 
 def register_knowledge(target: FastAPI, environment: str) -> None:
-    from app.api import assistant, assistant_tools, knowledge, knowledge_files, wecom_contact
+    from app.api import assistant, assistant_business, assistant_tools, knowledge, knowledge_files, wecom_contact
     from app.core.settings import SAFE_ENVIRONMENTS
 
     if environment in SAFE_ENVIRONMENTS or environment == "production":
@@ -248,6 +248,7 @@ def register_knowledge(target: FastAPI, environment: str) -> None:
         target.include_router(knowledge.channel_router)
         target.include_router(assistant.router)
         target.include_router(assistant_tools.router)
+        target.include_router(assistant_business.router)
         target.include_router(knowledge_files.member_router)
         target.include_router(wecom_contact.router)
 
