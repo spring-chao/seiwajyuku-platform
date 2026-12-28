@@ -652,10 +652,10 @@ const setup = () =>
   });
 const exportFile = () =>
   perform(async () => {
-    if (!exportForm.from) throw new Error("请选择新增明细开始日期");
+    if (!exportForm.from) throw new Error("请选择统计开始日期");
     download(
       await sourceExport(exportForm.class_id, exportForm.from, exportForm.to, exportForm.member_id),
-      "学分汇总及新增来源.xlsx"
+      "班级学分公示板.xlsx"
     );
   }, true);
 const reasons = (values?: string[]) =>
@@ -684,15 +684,15 @@ onMounted(() => perform(reload));
     <section v-if="canExport" class="section">
       <strong>导出学分</strong>
       <p>
-        可按班级或指定个人导出。文件包含每人学分汇总、所选日期的逐笔明细及来源、已导入的历史年度。
-        汇总含小组、当月基础满分和学分率；基础满分为整月工作日读书天数＋27分（分享5＋班会空巴18＋小组会4）。学分率仅计月初至截止日这四类实际获得的净学分；工作日日历不完整时显示“待配置”。
+        每班一张公示板。总分按统计区间累计，七项明细显示截止月在区间内的学分。指定学员时只显示本人所在行，排名和人均仍按全班计算。
+        班级人均学分＝参评学员总分之和 ÷ 参评人数。零分计入人数，停学学员、带班级前缀的精进组及观摩组不参评。
       </p>
       <el-form inline
         ><el-form-item label="班级"
           ><el-select
             v-model="exportForm.class_id"
             clearable
-            placeholder="全部授权学长（含未分班）"
+            placeholder="全部授权班级"
             filterable
             ><el-option
               v-for="c in exportClasses"
@@ -706,7 +706,7 @@ onMounted(() => perform(reload));
             <el-option v-for="member in exportMembers" :key="member.id" :value="member.id"
               :label="`${member.name} · ${member.member_code} · ${member.class_name || '未分班'}`" />
           </el-select>
-        </el-form-item><el-form-item label="新增日期"
+        </el-form-item><el-form-item label="统计日期"
           ><el-date-picker
             v-model="exportForm.from"
             type="date"
@@ -718,7 +718,7 @@ onMounted(() => perform(reload));
             value-format="YYYY-MM-DD"
             placeholder="今天" /></el-form-item
         ><el-button type="primary" :loading="busy" @click="exportFile"
-          >导出学分（含新增来源）</el-button
+          >导出学分（班级公示板）</el-button
         ></el-form
       >
       <el-form inline class="annual-export">

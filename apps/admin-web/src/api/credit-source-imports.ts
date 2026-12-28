@@ -165,7 +165,7 @@ export const sourceExport = (
   occurred_to: string,
   member_id?: number
 ) =>
-  http.request<Blob>("get", base + "/export", {
+  http.request<Blob>("get", base + "/class-credit-boards", {
     params: {
       class_id: class_id || undefined,
       occurred_from,
