@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(script, { compilerOptions: { target: ts.Scri
 function harness(api = {}, permissions = ["members:read", "plans:credit_settlement_manage", "plans:credit_settlement_preview", "plans:credit_settlement_approve", "plans:credit_settlement_post", "exports:normal"]) {
   const storage = new Map();
   const context = vm.createContext({ computed, reactive, ref, watch, onMounted: () => {}, onBeforeUnmount: () => {}, setInterval: () => 1, clearInterval() {}, defineEmits: () => () => {}, useUserStoreHook: () => ({ permissions }), creditSettlementErrorMessage: e => e.message, ElMessage: { success() {}, error() {} }, ElMessageBox: { confirm: async () => {} }, localStorage: { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v) }, URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} }, document: { createElement: () => ({ click() {} }) }, setTimeout: () => {}, monthlyCoreOptions: async () => ({ data: { centers: [] } }), monthlyCoreStatus: async () => ({data:{status:"MISSING",cutoff:"2026-09-30"}}), ...api });
-  vm.runInContext(compiled + "\nglobalThis.result = {importFilters,queryImports,resetImports,turnImportPage,state,file,form,preview,check,register,canExport,canManage,exportFile,exportClasses,eligible,setup,error,reload,show,detail,act,batchSummary,posting,refreshDetail,recover,pausePostingJob,busy,monthlyForm,exportCenters,exportMonthlyCore,monthlyState,monthlyStatusText,refreshMonthlyStatus,refreshMonthlyCore,monthlyGenerating};", context);
+  vm.runInContext(compiled + "\nglobalThis.result = {importFilters,queryImports,resetImports,turnImportPage,state,file,form,preview,check,register,canExport,canManage,weeklyForm,weeklyPauses,readingMonth,readingMode,loadWeeklyRoster,exportMonthlyReading,exportFile,exportClasses,eligible,setup,error,reload,show,detail,act,batchSummary,posting,refreshDetail,recover,pausePostingJob,busy,monthlyForm,exportCenters,exportMonthlyCore,monthlyState,monthlyStatusText,refreshMonthlyStatus,refreshMonthlyCore,monthlyGenerating};", context);
   return context.result;
 }
 
@@ -28,6 +28,32 @@ test("import queries preserve applied filters on page changes and reset to seven
   await ui.resetImports(); assert.equal(calls[2].class_id, ''); assert.equal(calls[2].page, 1);
   ui.importFilters.created_from='2026-11-10'; ui.importFilters.created_to='2026-11-01';
   await ui.queryImports(); assert.equal(calls.length, 3); assert.match(ui.error.value, /开始日期/);
+});
+
+test("monthly reading keeps the selected class and only uses pauses from the selected month", async () => {
+  const calls = [];
+  const ui = harness({
+    readingMonthlyRoster: async () => ({ data: { members: [{ id: 7 }], occurred_from: "2026-10-01", occurred_to: "2026-10-31" } }),
+    readingMonthlyExport: async req => { calls.push(JSON.parse(JSON.stringify(req))); return {}; }
+  });
+  ui.readingMode.value = "month";
+  ui.readingMonth.value = "2026-10";
+  await ui.exportMonthlyReading();
+  assert.equal(calls.length, 0);
+  ui.weeklyForm.class_id = "demo";
+  await nextTick();
+  await ui.loadWeeklyRoster();
+  await ui.exportMonthlyReading();
+  assert.equal(calls.length, 0);
+  ui.weeklyPauses.value[0].member_id = 7;
+  await ui.exportMonthlyReading();
+  assert.deepEqual(calls[0], {class_id: "demo", month: "2026-10", pauses: [
+    {member_id: 7, occurred_from: "2026-10-01", occurred_to: "2026-10-31", reason: "TEMPORARY"}
+  ]});
+  ui.readingMonth.value = "2026-11";
+  await nextTick();
+  assert.equal(ui.weeklyPauses.value.length, 0);
+  assert.equal(ui.weeklyForm.class_id, "demo");
 });
 
 test("changing source information while a check is running discards the old preview", async () => {

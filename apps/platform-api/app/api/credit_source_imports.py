@@ -7,7 +7,7 @@ from app.api.auth import require_permission
 from app.api.credit_opening_balances import _call,_content,SetupPayload
 from app.services import credit_source_imports as service
 from app.services.credit_source_exports import export_credits,export_options
-from app.services import reading_weekly_export
+from app.services import reading_monthly_export, reading_weekly_export
 from app.services import reading_sync_queue
 from app.services import annual_class_credits, class_meeting_evaluation, monthly_core_export
 from app.services import monthly_core_reports
@@ -149,6 +149,29 @@ class ReadingWeeklySelection(BaseModel):
 
 class ReadingWeeklyPayload(ReadingWeeklySelection):
     pauses: list[ReadingPause] = Field(default_factory=list, max_length=200)
+
+
+class ReadingMonthlyPayload(BaseModel):
+    class_id: str = Field(min_length=1, max_length=128)
+    month: str = Field(pattern=r'^\d{4}-\d{2}$')
+    pauses: list[ReadingPause] = Field(default_factory=list, max_length=200)
+
+
+@router.get('/reading-monthly-roster')
+def reading_monthly_roster(class_id: str, month: str, user=Depends(require_permission('exports:normal'))):
+    return _call(reading_monthly_export.roster, user['id'], class_id, month)
+
+
+@router.post('/reading-monthly-export')
+def reading_monthly(payload: ReadingMonthlyPayload, user=Depends(require_permission('exports:normal'))):
+    try:
+        raw = reading_monthly_export.export_monthly(
+            user['id'], payload.class_id, payload.month, [r.model_dump() for r in payload.pauses])
+        response = _xlsx(raw, f'班级每月读书打卡统计_{payload.month}.xlsx')
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(403 if isinstance(exc, PermissionError) else 400, str(exc)) from exc
 
 
 @router.get('/reading-weekly-sync')
