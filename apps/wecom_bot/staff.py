@@ -55,6 +55,9 @@ class StaffRelay:
             data = self.signed_post(uid, "/api/v1/wecom/staff/operations", action="staff_operation",
                                     text=text, **fields)
         except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 403 and text == "测试通知":
+                return ("未能核验专职身份。请私聊发送「绑定」，按提示在小程序首页底部「账号与绑定 → 绑定企微助手」"
+                        "完成配对后再试。若已绑定，请核对小程序是否显示「工作人员」。")
             if exc.response.status_code in (401, 403):
                 return "请核对企微绑定、在岗状态和操作权限。"
             return "未能确认办理结果，请先在运营平台核对。"

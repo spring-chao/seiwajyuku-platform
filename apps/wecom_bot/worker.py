@@ -84,9 +84,12 @@ class Worker:
             return "完整号码仅供已核验身份的在岗专职人员私聊查询。"
         if re.search(r"下载|班会流程|PPT", text, re.I):
             return "请在小程序「问小塾」中输入班级、学年和第几个月，绑定学长身份后可跨班下载审核通过的资料。"
-        if text in ("帮助", "菜单", "你好", "清空"):
+        if text in ("帮助", "菜单", "你好", "清空", "介绍一下自己", "你好，介绍一下自己", "你是谁"):
             self.dialogs.pop(uid, None)
-            return "我是小塾。发「知识库」浏览分类，或问「学分怎么算」「入塾流程」。专职人员请发「绑定」。"
+            intro = "我是小塾。发「知识库」浏览分类，或问「学分怎么算」「入塾流程」。专职人员请发「绑定」。"
+            if getattr(self.relay, "operations", False):
+                intro += "已绑定的专职人员可发「办理帮助」查看调班、回访和初审用法。"
+            return intro
         response = self.http.get("/api/v1/knowledge/public", follow_redirects=False)
         if response.status_code != 200:
             return "暂时无法读取最新知识库，请稍后再试。"
@@ -271,7 +274,7 @@ def required(name):
     return value
 
 
-async def main():
+async def main(*, connection_ready=None):
     if os.getenv("WECOM_PILOT_ENABLED") != "true":
         raise SystemExit("企微试点未启用")
     from aibot import WSClient, WSClientOptions
@@ -327,7 +330,7 @@ async def main():
             managed_knowledge=knowledge_only or os.getenv("WECOM_KNOWLEDGE_ENABLED") == "true",
             file_hosts=() if public_only else tuple(h.strip().lower() for h in os.getenv("WECOM_KNOWLEDGE_FILE_HOSTS", "").split(",") if h.strip()),
         )
-        ready = asyncio.Event()
+        ready = connection_ready if connection_ready is not None else asyncio.Event()
 
         @client.on("message.text")
         @client.on("message.file")
