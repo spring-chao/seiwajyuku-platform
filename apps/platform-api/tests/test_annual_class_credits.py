@@ -51,7 +51,8 @@ def test_annual_board_uses_posted_months_and_net_total(reading_fixture):
     monthly = next(r for r in cumulative.iter_rows(min_row=5) if r[2].value == f["name"])
     assert [cell.value for cell in monthly[4:]] == [28, 0, 0, 26, 26, 2, 28]
     assert monthly[-1].value == row[4].value
-    assert sheet["AC6"].value == 23 and "AC6:AC7" in sheet.merged_cells
+    assert sheet["AB6"].value == 14 and "AB6:AB7" in sheet.merged_cells
+    assert sheet["AD6"].value == 23 and "AD6:AD7" in sheet.merged_cells
     assert sum(r[4].value for r in board("2026-02").iter_rows(min_row=6)) == 26
     assert fetch_one("SELECT id FROM audit_logs WHERE action='learning.credit.annual_class_export' "
                      "AND org_unit_id=?", (f["class_id"],))
@@ -105,3 +106,90 @@ def test_mid_november_start_includes_december_and_stops_at_year_end():
     assert [sheet.cell(3, col).value for col in [6, 8, 10]] == ["2026年11月", "2026年12月", "2027年1月"]
     assert [cell.value for cell in sheet[5][4:]] == [16, 12, 12, 5, 17, -1, 16]
     assert book.active["E6"].value == sheet["K5"].value
+
+
+def test_class_board_uses_one_class_average_and_keeps_exempt_credits(reading_fixture):
+    f = reading_fixture
+    with transaction() as c:
+        now = credits._db_timestamp(c)
+        def post(mid, key, points, day):
+            token = f["suffix"] + key
+            item = dict(member_id=mid, credit_category="STANDARD_LEARNING", credit_type="DAILY_READING",
+                        points=points, source_type="TEST", source_id=token, rule_key="reading",
+                        rule_version="1", rule_snapshot={}, occurred_at=day, idempotency_key=token,
+                        class_org_unit_id=f["class_id"])
+            credits._insert_entry(c, item, status="POSTED", actor_user_id=f["actor"])
+
+        post(f["member_id"], "before", 90, "2026-09-28")
+        post(f["member_id"], "sep", 8, "2026-09-29")
+        post(f["member_id"], "oct", 4, "2026-10-02")
+        for i, name in enumerate(["精进组", "示范一班精进组", "观摩组", "示范一班观摩组"]):
+            gid = f["suffix"] + str(i)
+            execute(c, "INSERT INTO org_units(id,unit_code,name,unit_type,parent_id,is_active,created_at,updated_at) "
+                       "VALUES (?,?,?,'GROUP',?,1,?,?)", (gid, gid, name, f["class_id"], now, now))
+            mid = int(execute(c, "INSERT INTO members(member_code,name,org_unit_id,status,created_at,updated_at) "
+                              "VALUES (?,?,?,'ACTIVE',?,?)", (gid, "示例学员" + str(i), f["class_id"], now, now)).lastrowid)
+            for org, relation in [(f["class_id"], "STUDY_CLASS"), (gid, "STUDY_GROUP")]:
+                execute(c, "INSERT INTO member_org_relations(member_id,org_unit_id,relation_type,is_primary,"
+                           "valid_from,created_at,updated_at) VALUES (?,?,?,1,'2020-01-01',?,?)",
+                        (mid, org, relation, now, now))
+            post(mid, "group" + str(i), 9 if i == 0 else 99, "2026-10-03")
+
+    path = "/api/v1/learning-credits/excel/class-credit-boards"
+    params = {"class_id": f["class_id"], "occurred_from": "2026-09-29", "occurred_to": "2026-10-09"}
+    with TestClient(app) as client:
+        assert client.get(path, params=params).status_code == 401
+        app.dependency_overrides[current_user] = lambda: credits.user_context(f["actor"])
+        try:
+            response = client.get(path, params=params)
+            assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+            book = load_workbook(BytesIO(response.content))
+            assert len(book.sheetnames) == 1
+            sheet = book.active
+            assert sheet.max_column == 18 and sheet.max_row == 11
+            assert sheet["N3"].value == "人均学分" and sheet["N3"].fill.fgColor.rgb.endswith("FFFF00")
+            assert "N6:N8" in sheet.merged_cells and sheet["N6"].value == 7  # (12 + 0 + 9) / 3
+            assert sheet["N6"].number_format == "0.00"
+            rows = list(sheet.iter_rows(min_row=6, values_only=True))
+            assert next(r for r in rows if r[2] == f["name"])[4:6] == (12, 4)
+            assert all(r[4] == 99 and r[12:14] == (None, None) and "免学习要求" in r[14]
+                       and r[15:] == (None, None, None) for r in rows[-3:])
+            one = client.get(path, params={**params, "member_id": f["member_id"]})
+            sheet = load_workbook(BytesIO(one.content)).active
+            assert sheet.max_row == 6 and sheet["C6"].value == f["name"] and sheet["N6"].value == 7
+            with patch.object(sources, "effective_scope", return_value=set()):
+                assert client.get(path, params=params).status_code == 403
+            assert client.get(path, params={**params, "member_id": 999999999}).status_code == 403
+        finally:
+            app.dependency_overrides.pop(current_user, None)
+
+
+def test_empty_eligible_class_has_no_average_or_ranking(reading_fixture):
+    f = reading_fixture
+    with transaction() as c:
+        execute(c, "UPDATE org_units SET name='观摩组' WHERE id=?", (f["group_id"],))
+    with patch.object(annual, "_points", return_value={f["member_id"]: {(0, date(2026, 10, 1)): 25}}):
+        data = annual.export_boards(f["actor"], "2026-10-01", "2026-10-09", f["class_id"])
+    sheet = load_workbook(BytesIO(data)).active
+    assert "无参评学员" in sheet["B2"].value
+    assert all(r[12:14] == (None, None) and r[15:] == (None, None, None)
+               for r in sheet.iter_rows(min_row=6, values_only=True))
+
+
+def test_all_classes_keep_averages_separate_even_for_duplicate_tab_names(reading_fixture):
+    f = reading_fixture
+    classes = [{"id": cid, "related_class_ids": [cid], "name": "一班/测试", "parent_name": center}
+               for cid, center in [("a", "甲中心"), ("b", "乙中心")]]
+    def roster(c, ids, start, end):
+        return [{"id": 1, "name": "=示例", "status": "ACTIVE", "group_id": "",
+                 "group_name": "未分组", "included_days": {start}}]
+    def points(c, ids, members, start, end):
+        return {1: {(0, start): 10 if ids == {"a"} else 30}}
+    with patch.object(annual, "class_catalog", return_value=classes), \
+            patch.object(annual.reading_weekly_export, "_roster", roster), \
+            patch.object(annual, "_points", points):
+        data = annual.export_boards(f["actor"], "2026-10-01", "2026-10-09")
+    book = load_workbook(BytesIO(data))
+    assert book.sheetnames == ["一班_测试", "一班_测试 (2)"]
+    assert [s["N6"].value for s in book] == [10, 30]
+    assert all(s["C6"].data_type == "s" for s in book)

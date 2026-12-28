@@ -48,6 +48,9 @@ test("editing an optional note keeps a checked scoring preview",async()=>{
 });
 
 test("export staff can download without source-management permission", async () => {
+  assert.match(component, /导出学分（班级公示板）/);
+  assert.match(readFileSync(new URL("../src/api/credit-source-imports.ts", import.meta.url), "utf8"),
+    /sourceExport = [\s\S]*?base \+ "\/class-credit-boards"/);
   let downloaded = 0;
   const ui = harness({ sourceExport: async () => { downloaded++; return {}; } }, ["exports:normal", "members:read", "plans:credit_settlement_preview"]);
   assert.equal(ui.canExport.value, true); assert.equal(ui.canManage.value, false);

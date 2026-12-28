@@ -63,6 +63,20 @@ def export(class_id:str|None=None,occurred_from:str='2026-10-01',occurred_to:str
     try:return _xlsx(export_credits(user['id'],class_id,occurred_from,occurred_to,member_id),'学分汇总及新增来源.xlsx')
     except (ValueError,PermissionError) as exc:raise HTTPException(403 if isinstance(exc,PermissionError) else 400,str(exc)) from exc
 
+@router.get('/class-credit-boards')
+def class_credit_boards(occurred_from: str, occurred_to: str | None = None,
+                        class_id: str | None = Query(None, min_length=1, max_length=128),
+                        member_id: int | None = Query(None, gt=0),
+                        user=Depends(require_permission('exports:normal'))):
+    try:
+        raw = annual_class_credits.export_boards(user['id'], occurred_from, occurred_to, class_id, member_id)
+        response = _xlsx(raw, '班级学分公示板.xlsx')
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(403 if isinstance(exc, PermissionError) else 400, str(exc)) from exc
+
+
 @router.get('/export-options')
 def options(user=Depends(require_permission('exports:normal'))):return _call(export_options,user['id'])
 
