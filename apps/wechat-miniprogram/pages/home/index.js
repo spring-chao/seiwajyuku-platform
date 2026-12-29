@@ -3,6 +3,9 @@ const { request } = require("../../utils/request");
 const { resolveVolunteerServices } = require("../../utils/volunteer-services");
 const { identityChangePending, revokeCurrentBinding } = require("../../utils/identity-session");
 
+const emptyPair = { pairOpen: false, pairBusy: false, pairMessage: "", pairSuccess: false };
+const homeSession = () => app.globalData.personSessionToken || app.globalData.memberSessionToken || "";
+
 function clearLocalSession() {
   if (typeof app.clearPersonSession === "function") {
     app.clearPersonSession();
@@ -25,6 +28,7 @@ Page({
     loading: true,
     unbinding: false,
     accountSettingsOpen: false,
+    ...emptyPair,
     member: null,
     identities: null,
     isEmployee: false,
@@ -60,12 +64,12 @@ Page({
     this._homeVisible = false;
     this._homeVisibilityEpoch = (this._homeVisibilityEpoch || 0) + 1;
     this._homeLoadVersion = (this._homeLoadVersion || 0) + 1;
-    this.setData({ loading: false, unbinding: false, accountSettingsOpen: false, member: null, identities: null, isEmployee: false,
+    this.setData({ ...emptyPair, loading: false, unbinding: false, accountSettingsOpen: false, member: null, identities: null, isEmployee: false,
       operationEntries: [], identityState: "unknown", canManageStudyMeeting: false,
       isVolunteer: false, volunteerRoles: [], displayRole: "", displayScope: "", serviceMessage: "" });
   },
 
-  onUnload() { this.onHide(); },
+  onUnload() { this._unloaded = true; this._pairView = null; this.onHide(); },
 
   async loadHome(allowResume = true) {
     const version = this._homeLoadVersion = (this._homeLoadVersion || 0) + 1;
@@ -161,12 +165,14 @@ Page({
       }
     }
     if (!current()) return;
-    this.setData({ ...next, loading: false });
+    if (!next.isEmployee || this._pairView?.session !== token) this._pairView = null;
+    this.setData({ ...emptyPair, ...next, loading: false });
+    if (this._pairView) this.showPairState(this._pairView);
     // A staff-only person should land directly on the operational workbench.
     // A member/volunteer/staff composite keeps the combined entry page so the
     // person session can expose each identity without merging permissions.
     const isStaffOnly = next.isEmployee && !next.member && !next.isVolunteer && next.operationEntries.length;
-    if (isStaffOnly && !this._manageIdentity && !this._staffOnlyRedirected) {
+    if (isStaffOnly && !this._pairView && !this._manageIdentity && !this._staffOnlyRedirected) {
       this._staffOnlyRedirected = true;
       wx.redirectTo({ url: "/pages/operations/index" });
     } else if (!isStaffOnly) {
@@ -187,48 +193,92 @@ Page({
     wx.navigateTo({ url: "/pages/assistant/index" });
   },
 
+  // Keep only the result in page memory. The native form owns the code until submit.
+  showPairState(view, patch = {}) {
+    if (!view || this._pairView !== view || this._unloaded) return;
+    if (view.session !== homeSession()) {
+      this._pairView = null;
+      if (this._homeVisible) this.setData({ ...emptyPair, pairMessage: "登录身份已变化，请重新打开绑定。" });
+      return;
+    }
+    Object.assign(view, patch);
+    if (this._homeVisible && this.data.isEmployee && !this.data.loading) {
+      this.setData({ accountSettingsOpen: true, pairOpen: view.open, pairBusy: view.busy,
+        pairMessage: view.message, pairSuccess: view.success });
+    }
+  },
+
   pairWeCom(event) {
-    if (!this.data.isEmployee || !this._homeVisible || this._pairing) return;
+    if (!this.data.isEmployee || !this._homeVisible || this.data.loading || this.data.unbinding ||
+        identityChangePending() || this._pairView?.busy) return;
     const action = event.currentTarget.dataset.action;
-    const bind = action === "bind";
+    if (!["bind", "unlink"].includes(action)) return;
+    const session = homeSession();
+    if (!session) {
+      this.setData({ ...emptyPair, pairMessage: "登录已失效，请重新进入小程序。" });
+      return;
+    }
+    const view = this._pairView = { session, open: action === "bind", busy: false, message: "", success: false };
+    this.showPairState(view);
+    if (view.open) return;
     const epoch = this._homeVisibilityEpoch;
-    const session = () => app.globalData.personSessionToken || app.globalData.memberSessionToken;
-    const token = session();
-    const current = () => this._homeVisible && epoch === this._homeVisibilityEpoch &&
-      this.data.isEmployee && token && token === session();
-    if (!current()) return;
     wx.showModal({
-      title: bind ? "绑定本人的企微助手" : "解除企微助手绑定",
-      content: bind ? "仅使用本人在企微私聊发送「绑定」获得的配对码。绑定后对方可查完整电话，切勿输入他人提供的码。" :
-        "解除后将无法在企微中查询学长电话，普通问答仍可使用。",
-      confirmText: bind ? "继续" : "解除",
-      success: async res => {
-        if (!current() || !res.confirm) return;
-        const data = { action };
-        if (bind) {
-          const input = await wx.showModal({ title: "输入企微配对码", editable: true,
-            placeholderText: "12 位配对码，5 分钟内有效", confirmText: "绑定" });
-          if (!current() || !input.confirm) return;
-          data.code = (input.content || "").trim().toUpperCase();
-          if (!/^[A-Z2-9]{12}$/.test(data.code)) {
-            return wx.showToast({ title: "请核对配对码", icon: "none" });
-          }
-        }
-        if (this._pairing) return;
-        this._pairing = true;
-        try {
-          const response = await request("/api/v1/wecom/staff/binding", { method: "POST", auth: true, data });
-          if (!response.success || response.data.bound !== bind) throw new Error();
-          if (current()) wx.showToast({ title: bind ? "已绑定企微助手" : "已解除企微绑定" });
-        } catch (e) {
-          if (current()) wx.showToast({ title: e.statusCode === 409 ? e.message : "请核对专职身份或稍后重试", icon: "none" });
-        } finally { this._pairing = false; }
-      }
+      title: "解除企微助手绑定",
+      content: "解除后将无法在企微中办理业务或查询学长电话，普通问答仍可使用。",
+      confirmText: "解除",
+      success: res => {
+        if (res.confirm && epoch === this._homeVisibilityEpoch) this.savePair(view, { action: "unlink" });
+      },
+      fail: () => this.showPairState(view, { message: "未能打开确认窗口，未解除绑定。" })
     });
   },
 
+  cancelPair() {
+    if (this._pairView?.busy) return;
+    this._pairView = null;
+    this.setData({ ...emptyPair });
+  },
+
+  submitPair(event) {
+    const view = this._pairView;
+    if (!view?.open || view.busy) return;
+    const code = String(event.detail?.value?.code || "").trim().toUpperCase();
+    if (!/^[A-Z2-9]{12}$/.test(code)) {
+      this.showPairState(view, { message: "请输入完整的 12 位配对码，仅含英文字母和数字 2 至 9。" });
+      return;
+    }
+    return this.savePair(view, { action: "bind", code });
+  },
+
+  async savePair(view, data) {
+    if (this._pairView !== view || view.busy || !this._homeVisible || !this.data.isEmployee ||
+        this.data.loading || this.data.unbinding || identityChangePending()) return;
+    const bind = data.action === "bind";
+    this.showPairState(view, { busy: true, message: bind ? "正在核验配对码…" : "正在解除绑定…" });
+    if (this._pairView !== view) return;
+    try {
+      const response = await request("/api/v1/wecom/staff/binding", { method: "POST", auth: true,
+        header: { "content-type": "application/json" }, data });
+      if (!response?.success || response.data?.bound !== bind) throw new Error();
+      this.showPairState(view, { busy: false, open: false, success: true,
+        message: bind ? "已绑定企微助手。请回到原私聊发送「测试通知」，应收到「小塾通知测试」。" : "已解除企微助手绑定。" });
+    } catch (e) {
+      const reason = {
+        401: "微信登录已失效，请重新进入小程序后再试。",
+        403: "未能确认在岗专职身份，请核对「我的入口」是否显示工作人员。",
+        409: e.message?.includes("已有绑定") ? "此账号已有企微绑定。请先在原私聊问「绑定成功了吗」，确认后再决定是否更换。" :
+          "配对码无效或已过期。请在本人企微私聊发「配对码」，使用最新的码。",
+        422: "配对码格式有误，请核对后重新提交。"
+      }[e.statusCode];
+      this.showPairState(view, { busy: false, message: reason ||
+        "未能确认操作结果，请在企微私聊问「绑定成功了吗」，再决定是否重试。" });
+    }
+  },
+
   toggleAccountSettings() {
-    if (!this.data.unbinding) this.setData({ accountSettingsOpen: !this.data.accountSettingsOpen });
+    if (this.data.unbinding || this._pairView?.busy) return;
+    if (this.data.accountSettingsOpen) this.cancelPair();
+    this.setData({ accountSettingsOpen: !this.data.accountSettingsOpen });
   },
 
   openGoals() {
@@ -262,7 +312,7 @@ Page({
   },
 
   unbind() {
-    if (this.data.unbinding || identityChangePending()) return;
+    if (this._pairView?.busy || this.data.unbinding || identityChangePending()) return;
     const token = app.globalData.personSessionToken || app.globalData.memberSessionToken || "";
     const epoch = this._homeVisibilityEpoch || 0;
     const current = () => this._homeVisible !== false && (this._homeVisibilityEpoch || 0) === epoch &&

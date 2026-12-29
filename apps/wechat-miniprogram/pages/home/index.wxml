@@ -72,10 +72,25 @@
   <view wx:if="{{!loading && (member || isEmployee)}}" class="account-settings">
     <button class="plain-button" bindtap="toggleAccountSettings">账号与绑定 {{accountSettingsOpen ? '−' : '+'}}</button>
     <block wx:if="{{accountSettingsOpen && isEmployee}}">
-      <button class="plain-button" bindtap="pairWeCom" data-action="bind">绑定企微助手</button>
-      <button class="plain-button" bindtap="pairWeCom" data-action="unlink">解除企微助手绑定</button>
+      <view class="pair-panel" wx:if="{{pairOpen || pairMessage}}">
+        <view class="pair-title">企微助手绑定</view>
+        <form wx:if="{{pairOpen}}" bindsubmit="submitPair">
+          <view class="pair-help">在企微「学长助手」私聊发送「配对码」，粘贴本人最新的 12 位码，5 分钟内有效。</view>
+          <input class="pair-input" name="code" maxlength="32" type="text" disabled="{{pairBusy}}"
+            placeholder="输入或粘贴配对码" aria-label="企微配对码" cursor-spacing="100" />
+          <view class="pair-help">绑定后，该企微账号可按你的权限办理业务、查看完整电话。请勿使用他人的码。</view>
+          <view wx:if="{{pairMessage}}" class="pair-result {{pairBusy ? '' : 'error'}}">{{pairMessage}}</view>
+          <button class="primary-button" form-type="submit" loading="{{pairBusy}}" disabled="{{pairBusy || unbinding}}">{{pairBusy ? '正在绑定' : '确认绑定本人企微'}}</button>
+          <button class="plain-button" bindtap="cancelPair" disabled="{{pairBusy}}">取消</button>
+        </form>
+        <view wx:elif="{{pairMessage}}" class="pair-result {{pairSuccess ? 'pair-success' : 'error'}}">{{pairMessage}}</view>
+      </view>
+      <block wx:if="{{!pairOpen}}">
+        <button class="plain-button" bindtap="pairWeCom" data-action="bind" disabled="{{pairBusy || unbinding}}">绑定企微助手</button>
+        <button class="plain-button" bindtap="pairWeCom" data-action="unlink" disabled="{{pairBusy || unbinding}}">解除企微助手绑定</button>
+      </block>
     </block>
-    <button wx:if="{{accountSettingsOpen}}" class="plain-button" loading="{{unbinding}}" disabled="{{unbinding}}" bindtap="unbind">解除当前微信绑定</button>
+    <button wx:if="{{accountSettingsOpen && !pairOpen}}" class="plain-button" loading="{{unbinding}}" disabled="{{unbinding || pairBusy}}" bindtap="unbind">解除当前微信绑定</button>
   </view>
 </view>
 <ask-xiaoshu route-key="home/index" />

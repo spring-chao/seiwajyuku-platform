@@ -34,26 +34,106 @@ function harness(request, session = "account-a", login) {
   return { app, calls, wx, page, ...utility.exports };
 }
 
-test("WeCom pairing needs current staff, confirmation and the same session", async () => {
+function staffPage(h) {
+  const page = h.page("home/index");
+  page._homeVisible = true;
+  page.setData({ loading: false, isEmployee: true });
+  page.openPair = () => page.pairWeCom({ currentTarget: { dataset: { action: "bind" } } });
+  page.submit = (code = " abcdefgh2345 ") => page.submitPair({ detail: { value: { code } } });
+  return page;
+}
+
+test("WeCom pairing needs current staff, explicit submission and the same session", async () => {
   const calls = [];
   const h = harness(async (url, opts) => {
     calls.push([url, opts.auth, opts.data.code]);
     return { success: true, data: { bound: true } };
   });
-  const page = h.page("home/index");
-  page._homeVisible = true;
-  const pair = () => page.pairWeCom({ currentTarget: { dataset: { action: "bind" } } });
-  pair();
-  assert.equal(h.calls.length, 0);
+  const page = staffPage(h);
+  page.setData({ isEmployee: false });
+  page.openPair();
+  assert.equal(page.data.pairOpen, false);
   page.setData({ isEmployee: true });
-  pair();
+  page.openPair();
+  assert.equal(page.data.pairOpen, true);
   h.app.setPersonSession("account-b");
-  await h.calls[0].success({ confirm: true });
+  await page.submit();
+  assert.match(page.data.pairMessage, /身份已变化/);
+  page.openPair();
+  await page.submit("short");
+  assert.match(page.data.pairMessage, /12 位/);
+  page.cancelPair();
+  await page.submit();
   assert.equal(calls.length, 0);
-  pair();
-  h.wx.showModal = async () => ({ confirm: true, content: " abcdefgh2345 " });
-  await h.calls[1].success({ confirm: true });
+  page.openPair();
+  await page.submit();
   assert.deepEqual(calls, [["/api/v1/wecom/staff/binding", true, "ABCDEFGH2345"]]);
+  assert.equal(page.data.pairOpen, false);
+  assert.equal(page.data.pairSuccess, true);
+  assert.match(page.data.pairMessage, /已绑定企微助手/);
+  assert.doesNotMatch(JSON.stringify(page.data), /ABCDEFGH2345/i);
+});
+
+test("switching to WeCom and back restores the form, no duplicate request, result survives hide", async () => {
+  let finish, calls = 0;
+  const h = harness(async url => {
+    if (url.endsWith("/me")) return { data: { identities: { operations: { is_employee: true } } } };
+    if (url.endsWith("workbench")) return { data: { entries: ["demo"] } };
+    calls++;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const page = staffPage(h);
+  page.openPair();
+  page.onHide();
+  page.onShow();
+  await tick();
+  assert.ok(page.data.accountSettingsOpen && page.data.pairOpen);
+  assert.equal(h.calls.length, 0);
+  const pending = page.submit();
+  await page.submit();
+  assert.equal(page.data.pairBusy, true);
+  assert.equal(calls, 1);
+  page.onHide();
+  finish({ success: true, data: { bound: true } });
+  await pending;
+  assert.equal(page.data.pairMessage, "");
+  page.onShow();
+  await tick();
+  assert.ok(page.data.pairSuccess && !page.data.pairBusy);
+  assert.match(page.data.pairMessage, /测试通知/);
+  page.onHide();
+  h.app.setPersonSession("other");
+  page.onShow();
+  await tick();
+  assert.equal(page.data.pairMessage, "");
+  assert.equal(page.data.pairOpen, false);
+});
+
+test("binding errors stay visible and safe to retry, unlink still requires confirmation", async () => {
+  for (const [statusCode, reason, hint] of [[409, "无效", /已过期/], [409, "已有绑定", /已有企微绑定/],
+    [403, "", /在岗专职/], [401, "", /登录已失效/], [0, "network", /未能确认/]]) {
+    const page = staffPage(harness(async () => { throw Object.assign(new Error(reason), { statusCode }); }));
+    page.openPair();
+    await page.submit();
+    assert.match(page.data.pairMessage, hint);
+    assert.ok(page.data.pairOpen && !page.data.pairBusy && !page.data.pairSuccess);
+  }
+  let count = 0;
+  const h = harness(async (url, opts) => {
+    assert.equal(opts.data.action, "unlink");
+    count++;
+    return { success: true, data: { bound: false } };
+  });
+  const page = staffPage(h);
+  const unlink = () => page.pairWeCom({ currentTarget: { dataset: { action: "unlink" } } });
+  unlink();
+  h.calls[0].success({ confirm: false });
+  assert.equal(count, 0);
+  unlink();
+  h.calls[1].success({ confirm: true });
+  await tick();
+  assert.equal(count, 1);
+  assert.match(page.data.pairMessage, /已解除/);
 });
 
 test("binding conflict recovers a server binding even with no cached session, then binds another person", async () => {
