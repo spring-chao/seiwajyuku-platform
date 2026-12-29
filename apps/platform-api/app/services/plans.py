@@ -225,42 +225,13 @@ def _month_bounds(year: int, month: int) -> tuple[str, str, str]:
     return start.isoformat(), following.isoformat(), start.strftime("%Y-%m")
 
 
-def operations_snapshot(
-    *, user_id: int, year: int, month: int, birthday_month: int | None = None
-) -> dict[str, Any]:
-    """Return privacy-safe monthly operating facts within the caller's org scope.
+def scoped_birthdays(user_id: int, year: int) -> list[dict[str, Any]]:
+    return _birthday_rows(year, *_member_filter("m", accessible_org_ids(user_id)))
 
-    Member master data is authoritative for member counts, birthday and join-date
-    facts. Renewal completion comes from renewal status history, and each
-    attendance event group counts as one scheduled event (never one per check-in
-    session). Legacy participant facts are deliberately excluded from event
-    counts because they cannot prove the number of distinct scheduled events.
-    """
-    allowed = accessible_org_ids(user_id)
-    permissions = (user_context(user_id) or {}).get("permissions", [])
-    start, end, period = _month_bounds(year, month)
-    member_scope, member_scope_params = _member_filter("m", allowed)
-    renewal_scope, renewal_scope_params = _member_filter("m", allowed)
-    event_scope, event_scope_params = _event_filter(allowed)
 
-    active_members = fetch_one(
-        "SELECT COUNT(*) AS count FROM members m WHERE m.status='ACTIVE'"
-        + member_scope,
-        tuple(member_scope_params),
-    )["count"]
-    new_members = fetch_one(
-        "SELECT COUNT(*) AS count FROM members m WHERE "
-        "m.join_date>=? AND m.join_date<?" + member_scope,
-        (start, end, *member_scope_params),
-    )["count"]
-    missing_join_date = fetch_one(
-        "SELECT COUNT(*) AS count FROM members m WHERE m.status='ACTIVE' "
-        "AND m.join_date IS NULL" + member_scope,
-        tuple(member_scope_params),
-    )["count"]
+def _birthday_rows(year, member_scope, member_scope_params):
     relation_as_of = datetime.now(UTC).isoformat()
     birthday_relation_params = (relation_as_of,) * 8
-    birthday_month_value = month if birthday_month is None else birthday_month
     birthdays = fetch_all(
         "SELECT m.id, m.name, m.birthday, m.birthday_lunar, "
         "COALESCE((SELECT rr.org_unit_id FROM member_org_relations rr "
@@ -310,6 +281,44 @@ def operations_snapshot(
         for due_date in birthday_occurrences(row, year)
     ]
     birthday_occurrence_rows.sort(key=lambda row: row["due_date"])
+    return birthday_occurrence_rows
+
+
+def operations_snapshot(
+    *, user_id: int, year: int, month: int, birthday_month: int | None = None
+) -> dict[str, Any]:
+    """Return privacy-safe monthly operating facts within the caller's org scope.
+
+    Member master data is authoritative for member counts, birthday and join-date
+    facts. Renewal completion comes from renewal status history, and each
+    attendance event group counts as one scheduled event (never one per check-in
+    session). Legacy participant facts are deliberately excluded from event
+    counts because they cannot prove the number of distinct scheduled events.
+    """
+    allowed = accessible_org_ids(user_id)
+    permissions = (user_context(user_id) or {}).get("permissions", [])
+    start, end, period = _month_bounds(year, month)
+    member_scope, member_scope_params = _member_filter("m", allowed)
+    renewal_scope, renewal_scope_params = _member_filter("m", allowed)
+    event_scope, event_scope_params = _event_filter(allowed)
+
+    active_members = fetch_one(
+        "SELECT COUNT(*) AS count FROM members m WHERE m.status='ACTIVE'"
+        + member_scope,
+        tuple(member_scope_params),
+    )["count"]
+    new_members = fetch_one(
+        "SELECT COUNT(*) AS count FROM members m WHERE "
+        "m.join_date>=? AND m.join_date<?" + member_scope,
+        (start, end, *member_scope_params),
+    )["count"]
+    missing_join_date = fetch_one(
+        "SELECT COUNT(*) AS count FROM members m WHERE m.status='ACTIVE' "
+        "AND m.join_date IS NULL" + member_scope,
+        tuple(member_scope_params),
+    )["count"]
+    birthday_month_value = month if birthday_month is None else birthday_month
+    birthday_occurrence_rows = _birthday_rows(year, member_scope, member_scope_params)
     birthday_members = [
         row for row in birthday_occurrence_rows
         if not birthday_month_value or row["birthday"].startswith(f"{birthday_month_value:02d}-")

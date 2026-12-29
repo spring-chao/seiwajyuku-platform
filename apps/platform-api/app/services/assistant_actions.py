@@ -7,6 +7,7 @@ from app.core.business_time import BUSINESS_TIMEZONE
 from app.core.security import create_token, decode_token, token_hash
 from app.db import atomic_transaction, execute, fetch_all, fetch_one
 from app.services import enrollment, followups, iam, members, wecom_actions as care
+from app.services import assistant_staff_queries as queries
 from app.services.audit import write_audit
 from app.services.organization_policy import is_valid_member_class_parent
 from app.services.volunteer_positions import get_current_member_study_orgs
@@ -288,8 +289,11 @@ def auto_review(actor, channel):
 
 
 def run(actor, channel, text, proof=None, code=None):
+    if channel.startswith("wecom:") and text.startswith("业务查询"):
+        question = text.removeprefix("业务查询").strip()
+        return {"text": queries.answer(actor, question, _permit) if question else queries.HELP}
     if text == "办理帮助":
-        return {"text": HELP}
+        return {"text": HELP + ("\n" + queries.HELP if channel.startswith("wecom:") else "")}
     if text == "测试通知":
         if not channel.startswith("wecom:"):
             return {"text": "请在已绑定的企微私聊发送“测试通知”，仅回复该会话。"}

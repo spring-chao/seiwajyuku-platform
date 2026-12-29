@@ -88,7 +88,7 @@ class Worker:
             self.dialogs.pop(uid, None)
             intro = "我是小塾。发「知识库」浏览分类，或问「学分怎么算」「入塾流程」。专职人员请发「绑定」。"
             if getattr(self.relay, "operations", False):
-                intro += "已绑定的专职人员可发「办理帮助」查看调班、回访和初审用法。"
+                intro += "已绑定的专职人员可发「业务查询」查生日、人数和待办，或发「办理帮助」查看调班、回访和初审用法。"
             return intro
         response = self.http.get("/api/v1/knowledge/public", follow_redirects=False)
         if response.status_code != 200:
