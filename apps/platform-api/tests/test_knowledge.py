@@ -77,7 +77,7 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
             data = dict(subject=subject, action=action, stamp=stamp or time_ns() // 1000, **extra)
             raw = "wecom-staff-v1:" + json.dumps(data, sort_keys=True, separators=(",", ":"))
             sig = (Ed25519PrivateKey.generate() if other else key).sign(raw.encode()).hex()
-            endpoint = "operations" if action == "staff_operation" else "relay"
+            endpoint = "operations" if action in ("staff_operation", "staff_digest") else "relay"
             return client.post(prefix+endpoint, json=data, headers={"X-Wecom-Signature": sig})
         def change(action, **extra):
             return client.post(prefix+"binding", headers=staff, json=dict(action=action, **extra))
@@ -105,13 +105,22 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
                 execute(c, "UPDATE employee_authorization_grants SET status=? WHERE employment_id=?",
                         (status, f["employment_id"]))
         assert send("staff_operation", text=roster).status_code == 403
+        assert send("staff_digest", text="本人工作提醒").status_code == 403
         grant("ACTIVE")
+        digest = send("staff_digest", text="本人工作提醒").json()["data"]
+        assert set(digest) == {"date", "owner", "pending"}
+        assert send("staff_digest", text="本人工作提醒", digest_owner="c"*64).status_code == 403
+        assert send("staff_digest", text="自动初审入塾申请").status_code == 422
         result = send("staff_operation", text=roster)
         assert result.headers["Cache-Control"] == "no-store"
         count = fetch_one("SELECT COUNT(*) AS n FROM members WHERE org_unit_id=? AND status='ACTIVE'",
                           (f["center_id"],))["n"]
         assert count > 0
         assert result.json()["data"]["text"] == f"移动运营授权分中心在册学员 {count} 人。"
+        ctx = result.json()["data"]["query_context"]
+        assert send("staff_operation", text="业务查询 其中本月新增多少人", query_context=ctx).status_code == 403
+        assert "不能用于办理" in send("staff_operation", text="自动初审入塾申请",
+                                  query_context=ctx).json()["data"]["text"]
         outside = send("staff_operation", text="业务查询 移动运营范围外分中心在册多少人")
         assert "未能" in outside.json()["data"]["text"]
         assert send("staff_operation", text="业务查询 今天生日有哪些").status_code == 403
@@ -124,6 +133,24 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
             execute(c, "UPDATE members SET birthday='1990-12-31' WHERE id IN (?, ?)",
                     (f["focal_member_id"], f["outside_member_id"]))
         from datetime import date
+        refreshed = send("staff_digest", text="本人工作提醒", digest_owner=digest["owner"]).json()["data"]
+        assert set(refreshed) == {"date", "owner", "pending", "birthdays"}
+        with patch("app.services.assistant_new_members.business_today", return_value=date(2026, 12, 31)), \
+                patch("app.services.assistant_staff_queries.datetime") as clock:
+            clock.now.return_value.date.return_value = date(2026, 12, 31)
+            data = send("staff_operation", text="业务查询 其中本月新增多少人", query_context=ctx).json()["data"]
+            assert "移动运营授权分中心" in data["text"] and "当前在册" in data["text"]
+            data = send("staff_operation", text="业务查询 上个月呢", query_context=data["query_context"]).json()["data"]
+            assert "移动运营授权分中心" in data["text"] and "2026-11" in data["text"]
+            assert send("staff_operation", text="业务查询 帮我列出学习异常人员",
+                        query_context=data["query_context"]).status_code == 403
+            assert "本人待跟进任务" in send("staff_operation", text="业务查询 今日待办").json()["data"]["text"]
+            brief = send("staff_operation", text="业务查询 移动运营授权分中心运营简报").json()["data"]
+            assert "在册学员" in brief["text"] and "新增" in brief["text"]
+            grant("REVOKED")
+            assert send("staff_digest", text="本人工作提醒", digest_owner=digest["owner"]).status_code == 403
+            assert send("staff_operation", text="业务查询 其中本月新增多少人", query_context=ctx).status_code == 403
+            grant("ACTIVE")
         with patch("app.services.assistant_staff_queries.datetime") as clock:
             clock.now.return_value.date.return_value = date(2026, 12, 31)
             reply = send("staff_operation", text="业务查询 今天有几位学长过生日").json()["data"]["text"]

@@ -288,10 +288,12 @@ def auto_review(actor, channel):
     return {"text": f"本次通过初审 {approved} 份，留待人工核对 {manual} 份。未确认收款，未办理正式入塾。"}
 
 
-def run(actor, channel, text, proof=None, code=None):
+def run(actor, channel, text, proof=None, code=None, *, query_context=None):
     if channel.startswith("wecom:") and text.startswith("业务查询"):
         question = text.removeprefix("业务查询").strip()
-        return {"text": queries.answer(actor, question, _permit) if question else queries.HELP}
+        return queries.dialog(actor, channel, question, _permit, query_context)
+    if query_context is not None:
+        raise RequestError("查询上下文不能用于办理。")
     if text == "办理帮助":
         return {"text": HELP + ("\n" + queries.HELP if channel.startswith("wecom:") else "")}
     if text == "测试通知":

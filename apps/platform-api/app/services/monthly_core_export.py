@@ -120,8 +120,8 @@ def _absence_row(member, class_name, calendar, recorded_days, evidence):
             'rate': '待核对' if '待核对' in marks else completed / workdays}
 
 
-def _learning(c, center, first, cutoff):
-    ids = {cid for item in center['classes'] for cid in item['related_class_ids']}
+def _reading_data(c, classes, first, cutoff):
+    ids = {cid for item in classes for cid in item['related_class_ids']}
     states, shares, ignored = _source_records(c, ids, first, cutoff)
     calendar = []
     for index in range(max(0, (cutoff-first).days+1)):
@@ -132,16 +132,25 @@ def _learning(c, center, first, cutoff):
     by_class = defaultdict(set)
     for cid, _, day in states:
         by_class[cid].add(day)
+    return calendar, states, by_class, shares, ignored
+
+
+def _class_readings(c, item, first, cutoff, calendar, states, by_class):
+    class_ids = set(item['related_class_ids'])
+    recorded_days = set().union(*(by_class[cid] for cid in class_ids))
+    for member in weekly._roster(c, class_ids, first, max(first, cutoff)):
+        evidence = {day: set().union(*(states.get((cid, member['id'], day.isoformat()), set())
+                                       for cid in class_ids)) for day, _ in calendar}
+        yield member, evidence, _absence_row(member, item['name'], calendar, recorded_days, evidence), recorded_days
+
+
+def _learning(c, center, first, cutoff):
+    calendar, states, by_class, shares, ignored = _reading_data(c, center['classes'], first, cutoff)
     detail, analyses, abnormal = [], [], []
     for item in center['classes']:
         class_ids = set(item['related_class_ids'])
-        recorded_days = set().union(*(by_class[cid] for cid in class_ids))
-        members = weekly._roster(c, class_ids, first, max(first, cutoff))
         grouped = defaultdict(list)
-        for member in members:
-            evidence = {day: set().union(*(states.get((cid, member['id'], day.isoformat()), set())
-                                           for cid in class_ids)) for day, _ in calendar}
-            exception = _absence_row(member, item['name'], calendar, recorded_days, evidence)
+        for member, evidence, exception, _ in _class_readings(c, item, first, cutoff, calendar, states, by_class):
             if exception:
                 abnormal.append(exception)
             values = []

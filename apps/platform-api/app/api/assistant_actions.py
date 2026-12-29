@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api import wecom_contact
 from app.api.auth import current_user
+from app.core.business_time import business_today
+from app.core.security import token_hash
 from app.db import execute, transaction
 from app.services import assistant_actions as actions
 from app.services.iam import mobile_iam_context
@@ -23,12 +25,15 @@ class Operation(BaseModel):
 class SignedOperation(Operation):
     subject: str = Field(pattern=r"^[a-f0-9]{64}$")
     stamp: int = Field(gt=0)
-    action: Literal["staff_operation"]
+    action: Literal["staff_operation", "staff_digest"]
+    query_context: str | None = Field(default=None, min_length=1, max_length=2048, repr=False)
+    digest_owner: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$", repr=False)
 
 
 def _handle(actor, channel, body):
     try:
-        return wecom_contact.result(actions.run(actor, channel, body.text.strip(), body.proof, body.code))
+        return wecom_contact.result(actions.run(actor, channel, body.text.strip(), body.proof, body.code,
+                                               query_context=getattr(body, "query_context", None)))
     except PermissionError:
         raise HTTPException(403, "没有当前操作权限或超出授权范围。") from None
     except actions.RequestError as exc:
@@ -57,4 +62,18 @@ def private_chat(body: SignedOperation, response: Response, x_wecom_signature: s
         if not staff:
             raise HTTPException(403, "请确认本人企微绑定和在岗状态。")
     with mobile_iam_context(staff):
+        if body.action == "staff_digest":
+            if body.text != "本人工作提醒" or body.query_context or body.proof or body.code:
+                raise HTTPException(422, "提醒仅支持本人固定摘要。")
+            owner = token_hash("|".join(str(row[k]) for k in
+                               ("subject_hash", "user_id", "account_version", "binding_id", "binding_version")))
+            if body.digest_owner is not None and body.digest_owner != owner:
+                raise HTTPException(403, "绑定已变更，请重新订阅。")
+            try:
+                summary = actions.queries.daily_counts(staff["id"], actions._permit, business_today())
+            except PermissionError:
+                raise HTTPException(403, "无可用提醒权限。") from None
+            return wecom_contact.result({"owner": owner, **summary})
+        if body.digest_owner is not None:
+            raise HTTPException(422, "提醒不能用于办理。")
         return _handle(staff["id"], "wecom:" + body.subject, body)
