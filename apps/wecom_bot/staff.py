@@ -8,6 +8,20 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
+def business_question(text):
+    q = re.sub(r"[\s，,。！!？?]", "", text)
+    if re.search(r"电话|查号|手机|联系方式|怎么联系|下载|祝福|贺卡|文案|祝贺|发送|提醒", q):
+        return None
+    if q in ("业务查询", "查询帮助", "运营统计"):
+        return "业务查询"
+    if (re.search(r"生日|寿星|在册|在籍", q)
+            or re.search(r"(?:班|组|分中心|指导团|塾).*(?:多少人|几人|几位|几名|多少位|人数|多少学员|多少学长)", q)
+            or (re.search(r"入塾申请|待初审|待收款|跟进任务|回访任务", q)
+                and re.search(r"统计|情况|多少|有几", q))):
+        return "业务查询 " + q.removeprefix("业务查询")
+    return None
+
+
 class StaffRelay:
     def __init__(self, key, bot_id, http, *, operations=False):
         self.key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(key))
@@ -45,6 +59,7 @@ class StaffRelay:
             # Help requires a live bound employee, but has no business permission
             # prerequisite. Do not renew or consume a user's pending pairing code.
             text = "办理帮助"
+        query = business_question(text)
         decision = re.fullmatch(r"(确认|取消)(?:办理)?\s*([0-9]{6})?", text)
         if decision:
             if not pending or pending[0] <= monotonic():
@@ -53,6 +68,8 @@ class StaffRelay:
                 return "确认码不匹配，未执行。请重新发起。"
             text = decision[1] + "办理"
             fields = {"proof": pending[1], "code": pending[2]}
+        elif query:
+            text = query
         elif not (text in ("自动初审入塾申请", "办理帮助", "测试通知")
                   or re.search(r"调到|调整到|转到|调至|转入|调整为|改到|(?:回访|跟进)(?:时间)?改为|(?:点|:\d\d|：\d\d)\s*(?:回访|跟进)|(?:创建|安排)(?:回访|跟进)任务|记录.*(?:接通|改约)", text)):
             return None
@@ -63,6 +80,10 @@ class StaffRelay:
             data = self.signed_post(uid, "/api/v1/wecom/staff/operations", action="staff_operation",
                                     text=text, **fields)
         except httpx.HTTPStatusError as exc:
+            if query and exc.response.status_code == 403:
+                return "请发送「绑定成功了吗」核验专职身份。已绑定时，请核对该业务的查询权限。"
+            if query:
+                return "暂时无法读取业务数据，请稍后重试。"
             if exc.response.status_code == 403 and (status or text == "测试通知"):
                 return ("未能核验专职身份。请私聊发送「绑定」，按提示在小程序首页底部「账号与绑定 → 绑定企微助手」"
                         "完成配对后再试。若已绑定，请核对小程序是否显示「工作人员」。")
@@ -70,6 +91,8 @@ class StaffRelay:
                 return "请核对企微绑定、在岗状态和操作权限。"
             return "未能确认办理结果，请先在运营平台核对。"
         except httpx.HTTPError:
+            if query:
+                return "暂时无法读取业务数据，请稍后重试。"
             return "未能确认办理结果，请先在运营平台核对。"
         if status:
             return "已绑定企微助手，专职身份核验通过。可以发送「办理帮助」查看可用操作。"

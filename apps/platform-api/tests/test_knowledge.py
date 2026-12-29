@@ -87,6 +87,8 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
         assert send("pair", stamp=stamp).status_code == 409
         name = fetch_one("SELECT name FROM members WHERE id=?", (f["focal_member_id"],))["name"]
         assert send("contact", name=name).json()["data"]["state"] == "unbound"
+        roster = "业务查询 移动运营授权分中心在册多少人"
+        assert send("staff_operation", text=roster).status_code == 403
         assert client.post(prefix+"binding", json={"action":"bind","code":code}).status_code == 401
         bind = client.post("/api/v1/wechat/person-bindings/verify", json={
             "wx_login_code":"mock", "name":f["staff_name"], "phone":f["staff_phone"], "phone_verification":"mock"})
@@ -102,7 +104,30 @@ def test_wecom_staff_mini_pair_and_cross_scope_contacts(actors):
             with transaction() as c:
                 execute(c, "UPDATE employee_authorization_grants SET status=? WHERE employment_id=?",
                         (status, f["employment_id"]))
+        assert send("staff_operation", text=roster).status_code == 403
         grant("ACTIVE")
+        result = send("staff_operation", text=roster)
+        assert result.headers["Cache-Control"] == "no-store"
+        count = fetch_one("SELECT COUNT(*) AS n FROM members WHERE org_unit_id=? AND status='ACTIVE'",
+                          (f["center_id"],))["n"]
+        assert count > 0
+        assert result.json()["data"]["text"] == f"移动运营授权分中心在册学员 {count} 人。"
+        outside = send("staff_operation", text="业务查询 移动运营范围外分中心在册多少人")
+        assert "未能" in outside.json()["data"]["text"]
+        assert send("staff_operation", text="业务查询 今天生日有哪些").status_code == 403
+        assert send("staff_operation", text="业务查询 入塾申请统计").status_code == 403
+        assert "待处理" in send("staff_operation", text="业务查询 跟进任务统计").json()["data"]["text"]
+        with transaction() as c:
+            execute(c, "INSERT INTO role_permissions(role_key, permission_key) "
+                    "SELECT role_key, 'plans:read' FROM employee_authorization_grants WHERE employment_id=?",
+                    (f["employment_id"],))
+            execute(c, "UPDATE members SET birthday='1990-12-31' WHERE id IN (?, ?)",
+                    (f["focal_member_id"], f["outside_member_id"]))
+        from datetime import date
+        with patch("app.services.assistant_staff_queries.datetime") as clock:
+            clock.now.return_value.date.return_value = date(2026, 12, 31)
+            reply = send("staff_operation", text="业务查询 今天有几位学长过生日").json()["data"]["text"]
+            assert "1 位" in reply and "1990" not in reply and name not in reply
         command = f"明天10点回访#{f['focal_member_id']}"
         preview = send("staff_operation", text=command).json()["data"]
         decision = dict(text="确认办理", proof=preview["proof"], code=preview["code"])

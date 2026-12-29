@@ -11,6 +11,23 @@ from .staff import StaffRelay
 
 
 class CloudWorkerTests(IsolatedAsyncioTestCase):
+    async def test_private_business_questions_precede_public_knowledge(self):
+        key = Ed25519PrivateKey.generate()
+        relay = StaffRelay(key.private_bytes_raw().hex(), "demo", None, operations=True)
+        worker = cloud.worker.Worker("demo", "", None, "", "", None, knowledge_only=True, relay=relay)
+        with patch.object(relay, "signed_post", return_value={"text": "查询结果"}) as post:
+            for q in ("今天生日有哪些", "今天谁过生日", "帮我查一下昆山分中心在册多少人",
+                      "入塾申请统计", "跟进任务统计"):
+                self.assertEqual(worker.query("demo", q + "？"), "查询结果")
+                post.assert_called_once_with("demo", "/api/v1/wecom/staff/operations",
+                                             action="staff_operation", text="业务查询 " + q)
+                post.reset_mock()
+            for q in ("入塾申请需要哪些资料", "帮我写生日祝福", "知识库"):
+                self.assertIsNone(relay.answer("demo", q))
+            post.assert_not_called()
+            relay.answer("demo", "自动初审入塾申请")
+            self.assertEqual(post.call_args.kwargs["text"], "自动初审入塾申请")
+
     async def test_pairing_words_stay_in_private_relay(self):
         key = Ed25519PrivateKey.generate()
         relay = StaffRelay(key.private_bytes_raw().hex(), "demo", None, operations=True)

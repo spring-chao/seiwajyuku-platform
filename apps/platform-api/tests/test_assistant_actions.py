@@ -7,6 +7,36 @@ from test_wecom_actions import pilot
 PATH = "/api/v1/assistant/operations"
 
 
+def test_private_business_questions(pilot):
+    from datetime import date
+    from unittest.mock import Mock, patch
+    from app.services import assistant_actions as actions, assistant_staff_queries as queries
+    actor = pilot.actor
+    permit = Mock()
+    def ask(text):
+        return queries.answer(actor, text, permit, today=date(2026, 12, 31))
+    with transaction() as c:
+        execute(c, "UPDATE members SET birthday='1990-12-31' WHERE id=?", (pilot.mid,))
+    assert "演练小陈" in ask("今天生日有哪些")
+    permit.assert_called_once_with(actor, "plans:read")
+    assert "1990" not in ask("今天谁过生日")
+    assert "演练小陈" not in ask("今天有几位学长过生日")
+    assert "1 位" in ask("本月生日有几人")
+    assert "0 位" in ask("明天谁过生日")
+    assert "演练小陈" in ask("演练分中心今天谁过生日")
+    assert "未能" in ask("不存在分中心今天谁过生日")
+    assert "1 人" in ask("帮我查一下演练分中心在册多少人？")
+    assert "待收款" in ask("入塾申请统计")
+    assert "核对查询条件" in ask("本月新增在册多少人")
+    with patch.object(queries.plans, "scoped_birthdays") as rows:
+        rows.side_effect = [[], [dict(member_id=5, due_date="2027-01-01", birthday="01-01", name="跨年学长")] * 2]
+        reply = ask("本周谁过生日")
+        assert reply.count("跨年学长") == 1 and "1 位" in reply
+    with patch.object(actions, "auto_review") as review:
+        assert "核对查询条件" in actions.run(actor, "wecom:test", "业务查询 自动初审入塾申请")["text"]
+        review.assert_not_called()
+
+
 def send(p, text, **kwargs):
     return p.client.post(PATH, headers=p.headers, json={"text": text, **kwargs})
 
