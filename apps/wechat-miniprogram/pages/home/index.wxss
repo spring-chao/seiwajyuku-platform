@@ -34,3 +34,9 @@
 .entry-copy { margin-top: 8rpx; color: #665656; font-size: 27rpx; line-height: 1.45; }
 .error { color: #b33b44; }
 .footer-copy { padding: 22rpx 8rpx 40rpx; text-align: center; }
+.pair-panel { margin: 18rpx 0; padding: 28rpx; border-radius: 20rpx; background: #fff; border: 1rpx solid #eadbd5; }
+.pair-title { color: #741f2b; font-size: 32rpx; font-weight: 700; }
+.pair-help, .pair-result { margin-top: 16rpx; font-size: 27rpx; line-height: 1.6; }
+.pair-help { color: #665656; }
+.pair-input { height: 90rpx; padding: 0 20rpx; border: 2rpx solid #c69790; border-radius: 12rpx; margin-top: 20rpx; font-size: 32rpx; background: #fffcfa; }
+.pair-success { color: #176441; background: #eef9f2; padding: 18rpx; border-radius: 12rpx; }
