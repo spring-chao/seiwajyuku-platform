@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta
 import os
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
@@ -7,10 +8,83 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from . import cloud
-from .staff import StaffRelay
+from .staff import DailyDigest, StaffRelay
 
 
 class CloudWorkerTests(IsolatedAsyncioTestCase):
+    async def test_daily_digest_requires_opt_in_current_binding_and_same_chat(self):
+        relay = StaffRelay(Ed25519PrivateKey.generate().private_bytes_raw().hex(), "demo", None, operations=True)
+        now = datetime(2026, 12, 30, 8, 59, tzinfo=cloud.worker.CST)
+        worker = cloud.worker.Worker("demo", "", None, "", "", None, knowledge_only=True, relay=relay,
+                                     clock=lambda: now)
+        self.assertIn("暂未开启", worker.query("a", "确认订阅每日提醒"))
+        relay.digest = DailyDigest(relay, worker.clock)
+        ready, send = asyncio.Event(), AsyncMock()
+        data = {"owner": "e"*64, "date": "2026-12-30", "birthdays": 3, "pending": 2, "text": "不可转发"}
+        with patch.object(relay, "signed_post", return_value=data) as post:
+            self.assertIn("北京时间", worker.query("a", "订阅每日提醒"))
+            self.assertFalse(relay.digest.subscriptions)
+            self.assertIn("已订阅", worker.query("a", "确认订阅每日提醒"))
+            self.assertIn("未订阅", worker.query("b", "查看提醒"))
+            await worker.dispatch_digest(send, ready)
+            now += timedelta(minutes=1)
+            await worker.dispatch_digest(send, ready)
+            send.assert_not_called()
+            ready.set()
+            await worker.dispatch_digest(send, ready)
+            await worker.dispatch_digest(send, ready)
+            send.assert_awaited_once()
+            self.assertEqual(post.call_args.kwargs["digest_owner"], data["owner"])
+            uid, msg = send.await_args.args
+            self.assertEqual(uid, "a")
+            self.assertIn("待跟进任务数 2", msg["markdown"]["content"])
+            self.assertNotIn("不可转发", str(msg))
+            self.assertIn("已关闭", worker.query("a", "取消每日提醒"))
+            self.assertFalse(relay.digest.subscriptions)
+            worker.query("b", "确认订阅每日提醒")
+            now += timedelta(days=1)
+            post.side_effect = httpx.HTTPStatusError("forbidden", request=None, response=httpx.Response(403))
+            await worker.dispatch_digest(send, ready)
+            self.assertFalse(relay.digest.subscriptions)
+            send.assert_awaited_once()
+
+    async def test_digest_does_not_retry_or_catch_up_after_window(self):
+        now = datetime(2026, 12, 30, 9, 0, tzinfo=cloud.worker.CST)
+        ready, send = asyncio.Event(), AsyncMock(side_effect=TimeoutError())
+        ready.set()
+        relay = StaffRelay(Ed25519PrivateKey.generate().private_bytes_raw().hex(), "demo", None, operations=True)
+        worker = cloud.worker.Worker("demo", "", None, "", "", None, knowledge_only=True, relay=relay,
+                                     clock=lambda: now)
+        relay.digest = DailyDigest(relay, worker.clock)
+        relay.digest.subscriptions["demo"] = ("o", now.date())
+        with patch.object(relay.digest, "read", return_value={"owner":"o", "date":"2026-12-30", "pending":0}):
+            await worker.dispatch_digest(send, ready)
+            await worker.dispatch_digest(send, ready)
+            now += timedelta(days=1, minutes=5)
+            await worker.dispatch_digest(send, ready)
+            send.assert_awaited_once()
+
+    async def test_filters_are_private_expiring_and_cannot_reach_actions(self):
+        relay = StaffRelay(Ed25519PrivateKey.generate().private_bytes_raw().hex(), "demo", None, operations=True)
+        with patch.object(relay, "signed_post", return_value={"text": "查询结果", "query_context": "token"}) as post:
+            for q in ("昆山分中心在册多少人", "其中本月新增多少人", "上个月呢", "帮我列出学习异常人员", "下一页"):
+                self.assertEqual(relay.answer("a", q), "查询结果")
+                self.assertEqual(post.call_args.kwargs["text"], "业务查询 " + q)
+                if q != "昆山分中心在册多少人":
+                    self.assertEqual(post.call_args.kwargs["query_context"], "token")
+            relay.answer("b", "其中本月新增多少人")
+            self.assertNotIn("query_context", post.call_args.kwargs)
+            relay.answer("b", "自动初审入塾申请")
+            self.assertNotIn("query_context", post.call_args.kwargs)
+            self.assertNotIn("b", relay.queries)
+            relay.queries["a"] = (0, "expired")
+            post.reset_mock()
+            self.assertIn("10 分钟", relay.answer("a", "下一页"))
+            post.assert_not_called()
+            relay.answer("a", "昆山分中心运营简报")
+            self.assertIn("清空", relay.answer("a", "清空查询"))
+            self.assertFalse(relay.queries)
+
     async def test_private_business_questions_precede_public_knowledge(self):
         key = Ed25519PrivateKey.generate()
         relay = StaffRelay(key.private_bytes_raw().hex(), "demo", None, operations=True)

@@ -27,7 +27,9 @@ def test_private_business_questions(pilot):
     assert "未能" in ask("不存在分中心今天谁过生日")
     assert "1 人" in ask("帮我查一下演练分中心在册多少人？")
     assert "待收款" in ask("入塾申请统计")
-    assert "核对查询条件" in ask("本月新增在册多少人")
+    with patch("app.services.assistant_new_members.business_today", return_value=date(2026, 12, 31)):
+        assert "当前在册学员中" in ask("本月新增在册多少人")
+    assert "核对查询条件" in ask("上季度新增在册多少人")
     with patch.object(queries.plans, "scoped_birthdays") as rows:
         rows.side_effect = [[], [dict(member_id=5, due_date="2027-01-01", birthday="01-01", name="跨年学长")] * 2]
         reply = ask("本周谁过生日")

@@ -1,4 +1,5 @@
 """Dedicated signed relay. No staff bearer tokens or chat transcripts."""
+from datetime import timedelta
 from hashlib import sha256
 import json
 import re
@@ -8,18 +9,81 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
-def business_question(text):
+def business_question(text, *, continuing=False):
     q = re.sub(r"[\s，,。！!？?]", "", text)
     if re.search(r"电话|查号|手机|联系方式|怎么联系|下载|祝福|贺卡|文案|祝贺|发送|提醒", q):
         return None
     if q in ("业务查询", "查询帮助", "运营统计"):
         return "业务查询"
-    if (re.search(r"生日|寿星|在册|在籍", q)
+    if (re.search(r"生日|寿星|在册|在籍|学习异常|未打卡超过|运营简报|今日待办|今天的?待办", q)
+            or re.search(r"新增.*(?:人数|多少|几人|学员|学长)|(?:本月|上月|这个月|上个月)新增", q)
+            or re.fullmatch(r"(?:请|帮我)?(?:上一页|下一页|继续查看|查看名单|列出名单|名单呢|还有谁)", q)
+            or re.fullmatch(r"那?(?:今天|明天|后天|本月|这个月|上月|上个月|本周|下周)呢?", q)
+            or (continuing and re.fullmatch(r"(?:那|换成|换到)?.{1,42}(?:分中心|指导团|班|组|塾)呢?", q)
+                and not re.search(r"调到|调整到|调至|转入|转到|调整为|改到|入塾", q))
             or re.search(r"(?:班|组|分中心|指导团|塾).*(?:多少人|几人|几位|几名|多少位|人数|多少学员|多少学长)", q)
             or (re.search(r"入塾申请|待初审|待收款|跟进任务|回访任务", q)
                 and re.search(r"统计|情况|多少|有几", q))):
         return "业务查询 " + q.removeprefix("业务查询")
     return None
+
+
+class DailyDigest:
+    """In-process self-subscriptions. No target, schedule or body supplied by chat."""
+    GUIDE = ("每天北京时间 9 点只在当前私聊提醒本人，按权限显示当天生日人数和本人待跟进任务数。"
+             "机器人重启或更新后需重新订阅。发送「确认订阅每日提醒」开启，发送「取消每日提醒」关闭。")
+
+    def __init__(self, relay, clock):
+        self.relay = relay
+        self.clock = clock
+        self.subscriptions = {}
+
+    def read(self, uid, **fields):
+        return self.relay.signed_post(uid, "/api/v1/wecom/staff/operations", action="staff_digest",
+                                      text="本人工作提醒", **fields)
+
+    def command(self, uid, text):
+        if text in ("取消每日提醒", "取消工作提醒", "关闭每日提醒"):
+            self.subscriptions.pop(uid, None)
+            return "已关闭本人的每日提醒。"
+        if text in ("查看提醒", "查看每日提醒"):
+            return ("当前已订阅。" if uid in self.subscriptions else "当前未订阅。") + self.GUIDE
+        if text != "确认订阅每日提醒":
+            return self.GUIDE
+        if len(self.subscriptions) >= 1024 and uid not in self.subscriptions:
+            return "当前订阅已满，未开启。"
+        try:
+            owner = self.read(uid)["owner"]
+        except httpx.HTTPError:
+            return "未能核验订阅，请核对企微绑定和业务权限后重试。"
+        now = self.clock()
+        start = now.date() + timedelta(days=int(now.hour >= 9))
+        self.subscriptions[uid] = (owner, start)
+        return f"已订阅，首次提醒为 {start} 北京时间 9 点。机器人重启后需重新订阅。回复「取消每日提醒」可关闭。"
+
+    def claim(self, uid):
+        now = self.clock()
+        entry = self.subscriptions.get(uid)
+        if not entry or entry[1] > now.date() or now.hour != 9 or now.minute >= 5:
+            return None
+        owner = entry[0]
+        # At most one attempt per day, including ambiguous SDK timeouts.
+        self.subscriptions[uid] = (owner, now.date() + timedelta(days=1))
+        try:
+            data = self.read(uid, digest_owner=owner)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403):
+                self.subscriptions.pop(uid, None)
+            return None
+        if data.get("owner") != owner or data.get("date") != now.date().isoformat():
+            return None
+        parts = []
+        for key, title in (("birthdays", "授权范围内今日生日人数"), ("pending", "本人待跟进任务数")):
+            n = data.get(key)
+            if type(n) is int and 0 <= n <= 9999999:
+                parts.append(f"{title} {n}")
+        if parts:
+            return "\n".join(["小塾工作提醒", *parts, "回复「取消每日提醒」可关闭。"])
 
 
 class StaffRelay:
@@ -30,6 +94,8 @@ class StaffRelay:
         self.choices = {}
         self.operations = operations
         self.pending = {}
+        self.queries = {}
+        self.digest = None
 
     def request(self, uid, action, **fields):
         return self.signed_post(uid, "/api/v1/wecom/staff/relay", action=action, **fields)
@@ -50,6 +116,19 @@ class StaffRelay:
 
     def operation(self, uid, text):
         pending = self.pending.pop(uid, None)
+        # Only an opaque, server-signed filter token can cross query turns.
+        previous = self.queries.pop(uid, None)
+        if text in ("每日提醒", "订阅每日提醒", "订阅工作提醒", "确认订阅每日提醒",
+                    "取消每日提醒", "取消工作提醒", "关闭每日提醒", "查看提醒", "查看每日提醒"):
+            self.choices.pop(uid, None)
+            if not self.digest:
+                return "主动提醒暂未开启。发送「今日待办」可查看本人的工作摘要。"
+            return self.digest.command(uid, text)
+        if self.digest and text in ("解绑企微", "解除企微绑定", "解绑助手"):
+            self.digest.subscriptions.pop(uid, None)
+        if text in ("清空对话", "清空查询", "清空"):
+            self.choices.pop(uid, None)
+            return "已清空当前私聊的查询上下文。"
         fields = {}
         status = re.fullmatch(
             r"(?:请问|帮我查一下|我)?(?:企微|企业微信)?(?:绑定成功了吗|绑定好了吗|绑定了吗|已绑定吗|是否已绑定|绑定状态|查看绑定状态)[?？。!！]*",
@@ -59,7 +138,7 @@ class StaffRelay:
             # Help requires a live bound employee, but has no business permission
             # prerequisite. Do not renew or consume a user's pending pairing code.
             text = "办理帮助"
-        query = business_question(text)
+        query = business_question(text, continuing=bool(previous))
         decision = re.fullmatch(r"(确认|取消)(?:办理)?\s*([0-9]{6})?", text)
         if decision:
             if not pending or pending[0] <= monotonic():
@@ -70,6 +149,10 @@ class StaffRelay:
             fields = {"proof": pending[1], "code": pending[2]}
         elif query:
             text = query
+            if previous and query != "业务查询":
+                if previous[0] <= monotonic():
+                    return "上次查询已超过 10 分钟，请带上组织名称重新提问。"
+                fields["query_context"] = previous[1]
         elif not (text in ("自动初审入塾申请", "办理帮助", "测试通知")
                   or re.search(r"调到|调整到|转到|调至|转入|调整为|改到|(?:回访|跟进)(?:时间)?改为|(?:点|:\d\d|：\d\d)\s*(?:回访|跟进)|(?:创建|安排)(?:回访|跟进)任务|记录.*(?:接通|改约)", text)):
             return None
@@ -96,6 +179,13 @@ class StaffRelay:
             return "未能确认办理结果，请先在运营平台核对。"
         if status:
             return "已绑定企微助手，专职身份核验通过。可以发送「办理帮助」查看可用操作。"
+        if query:
+            token = data.get("query_context")
+            if token:
+                if len(self.queries) >= 1024:
+                    self.queries.pop(next(iter(self.queries)), None)
+                self.queries[uid] = (monotonic() + 600, token)
+            return data["text"]
         if "proof" in data:
             if len(self.pending) >= 1024:
                 self.pending.pop(next(iter(self.pending)))

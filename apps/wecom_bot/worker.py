@@ -89,6 +89,8 @@ class Worker:
             intro = "我是小塾。发「知识库」浏览分类，或问「学分怎么算」「入塾流程」。专职人员请发「绑定」。"
             if getattr(self.relay, "operations", False):
                 intro += "已绑定的专职人员可发「业务查询」查生日、人数和待办，或发「办理帮助」查看调班、回访和初审用法。"
+                if getattr(self.relay, "digest", None):
+                    intro += "发送「订阅每日提醒」查看本人工作提醒用法。"
             return intro
         response = self.http.get("/api/v1/knowledge/public", follow_redirects=False)
         if response.status_code != 200:
@@ -108,6 +110,9 @@ class Worker:
 
     def query(self, uid, text):
         try:
+            if text.strip() in ("清空对话", "清空查询", "清空"):
+                self.dialogs.pop(uid, None)
+                self.topics.pop(uid, None)
             if self.knowledge_only and self.relay:
                 answer_text = self.relay.answer(uid, text.strip())
                 if answer_text is not None:
@@ -186,6 +191,23 @@ class Worker:
         if row["kind"] == "call":
             return "回访提醒\n" + label(api.member("summary", row["member_id"]))
         return ("每日运营简报\n" if row["kind"] == "daily" else "待办提醒\n") + care(api.today())
+
+    async def dispatch_digest(self, send, ready):
+        digest = self.relay.digest
+        now = self.clock()
+        if now.hour != 9 or now.minute >= 5 or not ready.is_set():
+            return
+        for uid in list(digest.subscriptions):
+            async with self.locks[hash(uid) % len(self.locks)]:
+                try:
+                    if not ready.is_set():
+                        return
+                    text = await asyncio.to_thread(digest.claim, uid)
+                    at = self.clock()
+                    if text and ready.is_set() and at.date() == now.date() and at.hour == 9 and at.minute < 5:
+                        await send(uid, {"msgtype": "markdown", "markdown": {"content": text}})
+                except Exception as error:
+                    LOG.warning("private digest unavailable (%s)", type(error).__name__)
 
     async def dispatch(self, send):
         if not self.book or not self.push:
@@ -281,6 +303,9 @@ async def main(*, connection_ready=None):
 
     bot_id = required("WECOM_BOT_ID")
     staff_mode = os.getenv("WECOM_SIGNED_STAFF_MODE") == "true"
+    daily = os.getenv("WECOM_STAFF_DAILY_ENABLED") == "true"
+    if daily and not staff_mode:
+        raise SystemExit("本人提醒需要已登记签名的专职私聊模式")
     knowledge_only = os.getenv("WECOM_KNOWLEDGE_ONLY") == "true"
     if staff_mode:
         if knowledge_only or not os.getenv("WECOM_SIGNING_KEY") or os.getenv("WECOM_BINDINGS_FILE"):
@@ -331,6 +356,9 @@ async def main(*, connection_ready=None):
             file_hosts=() if public_only else tuple(h.strip().lower() for h in os.getenv("WECOM_KNOWLEDGE_FILE_HOSTS", "").split(",") if h.strip()),
         )
         ready = connection_ready if connection_ready is not None else asyncio.Event()
+        if daily:
+            from .staff import DailyDigest
+            relay.digest = DailyDigest(relay, worker.clock)
 
         @client.on("message.text")
         @client.on("message.file")
@@ -353,6 +381,10 @@ async def main(*, connection_ready=None):
 
         try:
             await client.connect()
+            while daily:
+                await ready.wait()
+                await worker.dispatch_digest(client.send_message, ready)
+                await asyncio.sleep(20)
             if not push:
                 await asyncio.Event().wait()
             while push:
