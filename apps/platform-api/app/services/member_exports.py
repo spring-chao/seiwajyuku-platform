@@ -6,6 +6,7 @@ from app.core.privacy import decrypt_text
 from app.core.settings import get_settings
 from app.db import fetch_all, transaction
 from app.services.audit import write_audit
+from app.services.enrollment import PROFIT_MARGIN_ALIASES, PROFIT_MARGIN_LABELS
 from app.services.iam import staff_member_export_scope, user_context
 from app.services.members import effective_membership_years, legacy_annual_sales, list_members_page
 from app.services.study_meeting_operations import permission_context
@@ -139,6 +140,9 @@ def _value(item, field):
     value = item.get(field)
     if value is None:
         return ''
+    if field == 'profit_margin' and isinstance(value, str):
+        margin = value.strip()
+        return PROFIT_MARGIN_LABELS.get(PROFIT_MARGIN_ALIASES.get(margin, margin), margin)
     if field == 'status':
         return {'ACTIVE': '在籍', 'SUSPENDED': '停学', 'INACTIVE': '已退出'}.get(value, value)
     if field == 'gender':
