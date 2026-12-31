@@ -342,3 +342,22 @@ def test_member_application_sort_before_pagination_and_export():
     assert [row['name'] for page in pages for row in page['items']] == ['2', '0', '1', '3']
     sheet = book(export_members_xlsx(_admin_id(), fields=['name'], keyword=prefix)).active
     assert [row[0] for row in list(sheet.values)[1:]] == ['2', '0', '1', '3']
+
+
+@pytest.mark.parametrize('stored, displayed', [
+    ('GE_10_PERCENT', '10%及以上'), ('LT_10_PERCENT', '0%～10%以下'),
+    ('LOSS', '亏损'), ('0%~10%以下', '0%～10%以下'), ('10%及以上', '10%及以上'),
+    ('历史文本', '历史文本'), (None, None),
+])
+def test_staff_profit_margin_excel_labels(stored, displayed):
+    import json
+    from app.core.privacy import encrypt_text
+    f, _ = prepared()
+    with transaction() as c:
+        execute(c, 'UPDATE members SET enterprise_financial_ciphertext=? WHERE id=?',
+                (encrypt_text(json.dumps({'profit_margin': stored})), f['member_id']))
+    code = fetch_one('SELECT member_code FROM members WHERE id=?', (f['member_id'],))['member_code']
+    sheet = book(export_members_xlsx(_admin_id(), fields=['member_code', 'profit_margin'],
+                 keyword=code, purpose='模拟利润率显示核对', second_confirmed=True)).active
+    assert sheet['B1'].value == '利润率'
+    assert next(value for key, value in list(sheet.values)[1:] if key == code) == displayed
